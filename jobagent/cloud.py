@@ -13,14 +13,50 @@ from .llm import LLM
 from .telegram import Bot, esc
 
 HELP = (
-    "<b>Job agent bot</b>\n"
-    "• Every morning you get the best new jobs (Fit = recruiter-style AI score, ATS = keyword match).\n"
-    "• <b>Send a job description</b> (paste the text, or a LinkedIn/company job link) and I'll reply with a "
-    "tailored resume (PDF + editable Word), the changes, gaps, a cover letter and a recruiter message.\n"
-    "• <code>applied 3</code> / <code>applied 1,4</code> - mark jobs from the last list\n"
-    "• <code>interview 3</code>, <code>rejected 3</code>, <code>skip 3</code>\n"
-    "• /top - today's best jobs again   • /stats - your numbers"
+    "<b>🤖 Job agent - everything I can do</b>\n\n"
+    "<b>📩 Every morning 7:00</b>\n"
+    "I send the best NEW jobs (Fit = recruiter-style AI score, ATS = keyword match with your resume) + a file "
+    "with a cover letter for each. Tap a link to apply in the Naukri / LinkedIn / Instahyre app.\n\n"
+    "<b>📄 Tailored resume</b>\n"
+    "Paste a job description (or a job link) here. In ~10-15 min you get: tailored resume PDF + editable Word, "
+    "ATS before→after, what changed, gaps (with how to answer), cover letter, recruiter message.\n\n"
+    "<b>✅ Track (numbers = from the last list I sent)</b>\n"
+    "<code>applied 3</code> · <code>applied 1,4,5</code> · <code>interview 3</code> · <code>rejected 3</code> · "
+    "<code>skip 3</code>\n\n"
+    "<b>⚡ Commands</b> (also in the / menu)\n"
+    "/top - best open jobs right now\n"
+    "/resume - your MAIN resume PDF (to upload from your phone)\n"
+    "/applied - jobs you've applied to\n"
+    "/stats - applied · interviews · offers\n"
+    "/guide - the daily routine\n"
+    "/help - this message\n\n"
+    "ℹ️ I check messages about every 10 minutes, so replies aren't instant."
 )
+
+GUIDE = (
+    "<b>🗓 Daily routine (about 1 hour)</b>\n"
+    "1. 7:00 - open my job list. Refresh your Naukri profile (re-save the headline).\n"
+    "2. Apply to 8-12 jobs, top first: MAIN resume (/resume) + the letter from the file.\n"
+    "3. For your top 2-3 jobs: paste the JD here → upload the tailored resume instead.\n"
+    "4. After each: <code>applied N</code>.\n"
+    "5. Send 2-3 referral requests on LinkedIn + message 1-2 recruiters.\n\n"
+    "<b>📅 Weekly</b>\n"
+    "• Sunday: deep search (GitHub → Actions → Daily job search → Run workflow → tick Deep).\n"
+    "• 3 evenings: build skills (Docker, microservices, AWS, Redis, CI/CD). 30 min of DSA daily.\n"
+    "• Targets: 50-60 applications, 10+ tailored, 10-15 referral requests a week.\n\n"
+    "<b>🎯 Got an interview?</b> Send <code>interview N</code>, then ask the cloud chat "
+    "(claude.ai/code, private repo) to prepare you."
+)
+
+COMMANDS = [
+    {"command": "top", "description": "Best open jobs right now"},
+    {"command": "resume", "description": "Get your MAIN resume PDF"},
+    {"command": "applied", "description": "Jobs you've applied to"},
+    {"command": "stats", "description": "Applied / interviews / offers"},
+    {"command": "guide", "description": "Daily routine"},
+    {"command": "help", "description": "Everything the bot can do"},
+]
+HELP_VERSION = 2
 
 
 def bot_from_env():
@@ -50,8 +86,11 @@ def _job_lines(i, j):
             f"Fit {j['score']} · {ats_txt}{sal} · {esc(j['site'])}\n{j['apply_url'] or j['url']}\n")
 
 
-def send_list(db, root, bot, rows, title):
-    path, st = _state(root)
+def send_list(db, root, bot, rows, title, st=None):
+    """Send a numbered job list; remembers it so 'applied 3' refers to this list.
+    Pass the bot's in-memory state (st) when called from poll(), so it isn't overwritten afterwards."""
+    path, saved = _state(root)
+    st = st if st is not None else saved
     st["last_list"] = [j["id"] for j in rows]
     path.write_text(json.dumps(st))
     if not rows:
@@ -134,6 +173,15 @@ def poll(db, cfg, profile, root, log):
         log("Telegram not configured")
         return
     path, st = _state(root)
+    if st.get("help_version") != HELP_VERSION:  # new features: refresh the / menu and tell you once
+        try:
+            bot._call("setMyCommands", commands=json.dumps(COMMANDS))
+            bot.send(HELP)
+            st["help_sent_this_run"] = True
+        except Exception:
+            pass
+        st["help_version"] = HELP_VERSION
+        path.write_text(json.dumps(st))
     updates = bot.updates(st.get("offset", 0))
     for u in updates:
         st["offset"] = u["update_id"] + 1
@@ -146,8 +194,25 @@ def poll(db, cfg, profile, root, log):
         log("  handling a message")  # never log the content
         try:
             m = re.match(r"^(applied|interview|rejected|skip|skipped)\s+([\d,\s]+)$", low)
-            if low in ("/start", "/help", "help"):
-                bot.send(HELP)
+            if low in ("/start", "/help", "help", "hi", "hello"):
+                if not (st.get("help_sent_this_run")):
+                    bot.send(HELP)
+                    st["help_sent_this_run"] = True
+            elif low in ("/guide", "guide"):
+                bot.send(GUIDE)
+            elif low in ("/resume", "resume"):
+                bot.send("Making your MAIN resume PDF... (about a minute)")
+                html = (root / "resume" / "resume_MAIN.html").read_text(encoding="utf-8")
+                out = root / "output" / f"{profile['first_name']}_{profile['last_name']}_Resume.pdf"
+                out.parent.mkdir(parents=True, exist_ok=True)
+                _ensure_browser()
+                tailor.render_pdf(html, out)
+                bot.send_file(out, "Your MAIN resume. Save it to Files to upload from job apps.")
+            elif low in ("/applied", "applied"):
+                rows = db.where("status IN ('applied','interview','offer') ORDER BY applied_at DESC LIMIT 30")
+                bot.send("<b>Your applications</b>\n" + ("\n".join(
+                    f"• {esc(j['title'])} @ {esc(j['company'])} - {j['status']} ({(j['applied_at'] or '')[:10]})"
+                    for j in rows) or "None marked yet. Reply <code>applied N</code> after applying."))
             elif m:
                 status = {"skip": "skipped"}.get(m.group(1), m.group(1))
                 nums = [int(n) for n in re.findall(r"\d+", m.group(2))]
@@ -165,7 +230,7 @@ def poll(db, cfg, profile, root, log):
             elif low == "/top":
                 rows = db.where("status IN ('ready','matched') AND score>=? ORDER BY priority DESC LIMIT 10",
                                 (cfg.get("cloud", {}).get("fit_min", 65),))
-                send_list(db, root, bot, rows, "Your best open jobs right now")
+                send_list(db, root, bot, rows, "Your best open jobs right now", st)
             elif low == "/stats":
                 q = lambda s: db.con.execute("SELECT count(*) FROM jobs WHERE status=?", (s,)).fetchone()[0]
                 bot.send(f"Applied {q('applied')} · Interviews {q('interview')} · Offers {q('offer')} · "
@@ -182,6 +247,8 @@ def poll(db, cfg, profile, root, log):
         except Exception as e:
             log(f"  error: {type(e).__name__}")
             bot.send(f"Sorry, something went wrong ({esc(type(e).__name__)}). Try again in a few minutes.")
+    st.pop("help_sent_this_run", None)
+    path.write_text(json.dumps(st))
     if updates:
         bot.updates(st["offset"])  # confirm them with Telegram so they aren't seen again
     log(f"  processed {len(updates)} Telegram updates")
