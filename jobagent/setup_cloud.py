@@ -89,4 +89,28 @@ def update_resume(root):
     _set_secret(gh, "RESUME_HTML", (root / "resume" / "resume_MAIN.html").read_text(encoding="utf-8"))
     facts = root / "config" / "career_facts.md"
     _set_secret(gh, "CAREER_FACTS", facts.read_text(encoding="utf-8") if facts.exists() else "")
+    sync_private(root, profile)
     print("Cloud now uses your latest MAIN resume, profile and career facts.")
+
+
+def sync_private(root, cloud_profile):
+    """Copy the latest personal files into private/ and push them to the private repo for the cloud chat."""
+    priv = root / "private"
+    if not (priv / ".git").exists():
+        return
+    shutil.copy(root / "resume" / "resume_MAIN.html", priv / "resume" / "resume_MAIN.html")
+    pdf = Path(yaml.safe_load((root / "config" / "profile.yaml").read_text(encoding="utf-8"))["resume_pdf"])
+    if pdf.exists():
+        shutil.copy(pdf, priv / "resume" / pdf.name)
+    facts = root / "config" / "career_facts.md"
+    if facts.exists():
+        shutil.copy(facts, priv / "config" / "career_facts.md")
+    (priv / "config" / "profile.yaml").write_text(yaml.safe_dump(cloud_profile, allow_unicode=True, sort_keys=False),
+                                                 encoding="utf-8")
+    git = ["git", "-C", str(priv)]
+    subprocess.run(git + ["add", "-A"], check=False)
+    if subprocess.run(git + ["diff", "--cached", "--quiet"]).returncode != 0:
+        subprocess.run(git + ["commit", "-q", "-m", "Update resume / career facts / profile"], check=False)
+        subprocess.run(git + ["pull", "-q", "--rebase"], check=False)
+        subprocess.run(git + ["push", "-q"], check=False)
+        print("  private repo updated (cloud chat sees the new files)")
