@@ -4,3 +4,5 @@ pyyaml
 python-dotenv
 requests
 pypdf
+python-docx
+beautifulsoup4

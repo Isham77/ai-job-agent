@@ -1,0 +1,85 @@
+name: Telegram bot
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"   # check your Telegram messages every ~10 minutes
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: job-agent-state
+  cancel-in-progress: false
+
+jobs:
+  bot:
+    if: github.repository == 'Isham77/ai-job-agent'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Any new messages?
+        id: peek
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          n=$(curl -s "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getUpdates?timeout=0" | python3 -c "import json,sys; print(len(json.load(sys.stdin).get('result', [])))" || echo 0)
+          echo "count=$n" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        if: steps.peek.outputs.count != '0'
+
+      - uses: actions/setup-python@v5
+        if: steps.peek.outputs.count != '0'
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install
+        if: steps.peek.outputs.count != '0'
+        run: pip install -r requirements.txt
+
+      - name: Restore saved state
+        if: steps.peek.outputs.count != '0'
+        uses: actions/cache/restore@v4
+        with:
+          path: state.enc
+          key: state-${{ github.run_id }}
+          restore-keys: state-
+
+      - name: Load private data from secrets
+        if: steps.peek.outputs.count != '0'
+        env:
+          DATA_KEY: ${{ secrets.DATA_KEY }}
+          JOB_AGENT_PROFILE: ${{ secrets.JOB_AGENT_PROFILE }}
+          RESUME_HTML: ${{ secrets.RESUME_HTML }}
+          CAREER_FACTS: ${{ secrets.CAREER_FACTS }}
+        run: |
+          printf '%s' "$JOB_AGENT_PROFILE" > config/profile.yaml
+          printf '%s' "$RESUME_HTML" > resume/resume_MAIN.html
+          printf '%s' "$CAREER_FACTS" > config/career_facts.md
+          mkdir -p data
+          if [ -f state.enc ]; then openssl enc -d -aes-256-cbc -pbkdf2 -in state.enc -pass env:DATA_KEY | tar xzf -; fi
+
+      - name: Reply to your messages
+        if: steps.peek.outputs.count != '0'
+        env:
+          JOB_AGENT_LLM: gemini
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python run.py bot
+
+      - name: Save state (encrypted)
+        if: always() && steps.peek.outputs.count != '0'
+        env:
+          DATA_KEY: ${{ secrets.DATA_KEY }}
+        run: |
+          [ -f data/jobs.db ] || exit 0
+          tar czf - data/jobs.db $(ls data/*.json 2>/dev/null) | openssl enc -aes-256-cbc -pbkdf2 -out state.enc -pass env:DATA_KEY
+
+      - uses: actions/cache/save@v4
+        if: always() && steps.peek.outputs.count != '0'
+        with:
+          path: state.enc
+          key: state-${{ github.run_id }}

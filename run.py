@@ -11,6 +11,11 @@
   python run.py export           save all cover letters as text files in output/letters/
   python run.py recheck          remove ready jobs that have closed since they were found
   python run.py top [N]          list your top N priority jobs with links (default 20)
+  python run.py tailor <jd.txt|URL>  tailored resume (PDF + Word) for one job, with changes and gaps
+  python run.py cloud-daily      (cloud) morning search + Telegram digest
+  python run.py bot              (cloud) answer your Telegram messages
+  python run.py cloud-setup      one-time: connect Telegram + Gemini, save secrets to GitHub
+  python run.py cloud-update     after changing your MAIN resume/profile: update the cloud copy
   python run.py dashboard        rebuild output/dashboard.html and open it
   python run.py mark ID applied|skipped|later|interview|rejected|offer
 """
@@ -24,7 +29,7 @@ from pathlib import Path
 import yaml
 from dotenv import load_dotenv
 
-from jobagent import apply, dashboard, match, recheck, sources, sources_extra
+from jobagent import apply, cloud, dashboard, match, recheck, sources, sources_extra, tailor
 from jobagent.db import DB
 from jobagent.llm import LLM
 
@@ -48,6 +53,8 @@ def load():
         sys.exit("No config/profile.yaml yet. Copy config/profile.example.yaml to config/profile.yaml and fill it in.")
     profile = yaml.safe_load(prof_path.read_text(encoding="utf-8"))
     cfg["_preferred_locations"] = profile.get("preferred_locations")
+    if os.getenv("JOB_AGENT_LLM"):  # e.g. "gemini" in the cloud, where the Claude login isn't available
+        cfg["llm"]["provider"], cfg["llm"]["fallback"] = os.environ["JOB_AGENT_LLM"], None
     return cfg, profile, DB(ROOT / "data" / "jobs.db")
 
 
@@ -168,6 +175,65 @@ def cmd_top(cfg, profile, db, args):
         log(f"      {j['location'][:40]} | {j['salary'] or 'salary not listed'} | {j['site']}")
         log(f"      {j['apply_url'] or j['url']}")
     log("\nCover letters: output/letters/ (same order).  Done one?  python run.py mark ID applied")
+
+
+def cmd_cloud_daily(cfg, profile, db, args):
+    """Cloud morning run: search (3 days), score, ATS %, letters, then send the best to Telegram."""
+    c = cfg.get("cloud", {})
+    cfg["llm"]["max_score_per_run"] = c.get("max_score", 150)
+    cmd_find(cfg, profile, db, args)
+    cmd_score(cfg, profile, db, args)
+    cloud.compute_ats(db, profile, log)
+    cfg["llm"]["max_letters_per_run"] = c.get("top_n", 12)
+    match.update_priorities(db, cfg)
+    match.write_letters(db, LLM(cfg["llm"], ROOT / "data"), cfg, profile, log)
+    cloud.digest(db, cfg, ROOT, log)
+    cmd_report(cfg, profile, db, args)
+
+
+def cmd_bot(cfg, profile, db, args):
+    """Check Telegram for your messages (applied 3 / a JD to tailor) and reply."""
+    cloud.poll(db, cfg, profile, ROOT, log)
+
+
+def cmd_tailor(cfg, profile, db, args):
+    """Tailor the MAIN resume to a JD on this laptop:  python run.py tailor jd.txt  (or a job URL)."""
+    if not args:
+        sys.exit("usage: python run.py tailor <jd.txt | job URL>")
+    src = args[0]
+    text = Path(src).read_text(encoding="utf-8") if Path(src).exists() else " ".join(args)
+    jd = tailor.fetch_jd(text, db)
+    if not jd:
+        sys.exit("Couldn't read that link - save the JD text to a file and pass the file instead.")
+    facts_p = ROOT / "config" / "career_facts.md"
+    facts = facts_p.read_text(encoding="utf-8") if facts_p.exists() else ""
+    meta = tailor.tailor(LLM(cfg["llm"], ROOT / "data"), (ROOT / "resume" / "resume_MAIN.html").read_text(encoding="utf-8"),
+                         facts, jd, profile, log)
+    name = f"resume_{tailor.safe_name(meta.get('company'))}"
+    (ROOT / "resume" / f"{name}.html").write_text(meta["html"], encoding="utf-8")
+    pdf = ROOT / "resume" / f"{profile['first_name']}_{profile['last_name']}_Resume_{tailor.safe_name(meta.get('company'))}.pdf"
+    pages = tailor.render_pdf(meta["html"], pdf)
+    tailor.to_docx(meta["html"], pdf.with_suffix(".docx"))
+    nl = "\n"
+    log(f"{nl}Tailored for {meta.get('role')} @ {meta.get('company')}")
+    log(f"ATS keyword match: {meta.get('ats_before')}% -> {meta.get('ats_after')}%   pages: {pages}")
+    log("Changes:" + "".join(f"{nl}  - {c}" for c in meta.get("changes", [])))
+    log("Gaps (not added):" + "".join(f"{nl}  - {g}" for g in (meta.get("gaps") or ["none"])))
+    log(f"Missing JD keywords: {', '.join(meta.get('missing_keywords', [])) or 'none'}")
+    log(f"{nl}Files: {pdf}{nl}       {pdf.with_suffix('.docx')}")
+    log(f"{nl}Cover letter:{nl}{meta.get('cover_letter')}{nl}{nl}Recruiter message:{nl}{meta.get('recruiter_message')}")
+
+
+def cmd_cloud_setup(cfg, profile, db, args):
+    """One-time: connect Telegram + Gemini and save them (and your resume/profile) as GitHub secrets."""
+    from jobagent import setup_cloud
+    setup_cloud.run(ROOT)
+
+
+def cmd_cloud_update(cfg, profile, db, args):
+    """After editing your MAIN resume, profile or career facts: send the new versions to the cloud."""
+    from jobagent import setup_cloud
+    setup_cloud.update_resume(ROOT)
 
 
 def cmd_recheck(cfg, profile, db, args):
@@ -295,7 +361,8 @@ def cmd_mark(cfg, profile, db, args):
 
 COMMANDS = {"check": cmd_check, "find": cmd_find, "score": cmd_score, "write": cmd_write,
             "daily": cmd_daily, "apply": cmd_apply, "dashboard": cmd_dashboard, "mark": cmd_mark,
-            "report": cmd_report, "export": cmd_export, "recheck": cmd_recheck, "top": cmd_top}
+            "report": cmd_report, "export": cmd_export, "recheck": cmd_recheck, "top": cmd_top, "cloud-daily": cmd_cloud_daily, "bot": cmd_bot,
+            "tailor": cmd_tailor, "cloud-setup": cmd_cloud_setup, "cloud-update": cmd_cloud_update}
 
 if __name__ == "__main__":
     if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:

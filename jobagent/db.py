@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS runs(
   ts TEXT, kind TEXT, stats TEXT
 );
 """
-NEW_COLUMNS = {"emails": "TEXT", "priority": "REAL", "kw": "INTEGER"}
+NEW_COLUMNS = {"emails": "TEXT", "priority": "REAL", "kw": "INTEGER", "ats": "INTEGER", "notified": "TEXT"}
 
 # status flow:
 #   filtered            removed by the quick filter (title / experience / location / salary)

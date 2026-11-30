@@ -18,3 +18,5 @@ config/profile.yaml
 resume/*.pdf
 resume/resume_*.html
 scripts/
+config/career_facts.md
+resume/*.docx

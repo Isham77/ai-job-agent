@@ -18,7 +18,12 @@ PLACEHOLDER = re.compile(r"\[(add|job title|start|what you|a result|one line|you
 
 # ----------------------------------------------------------------- profile
 def resume_text(path):
+    """Text of the resume - from the PDF, or from the HTML source (used in the cloud)."""
     try:
+        if str(path).lower().endswith((".html", ".htm")):
+            from .sources import clean_html
+            raw = Path(path).read_text(encoding="utf-8")
+            return clean_html(re.sub(r"(?is)<(style|title)[^>]*>.*?</\1>", " ", raw))
         from pypdf import PdfReader
         return "\n".join((p.extract_text() or "") for p in PdfReader(path).pages)
     except Exception as e:

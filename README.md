@@ -58,6 +58,26 @@ python run.py apply          # go through them; forms filled where possible
 Everything is configured in `config/settings.yaml`: search terms, sites, company lists, filters, score
 thresholds, usage caps and the daily apply limit.
 
+## Cloud mode: daily jobs and resume tailoring on your phone
+
+GitHub Actions runs the agent with no laptop needed, and a Telegram bot brings the results to your phone:
+
+* **Every morning at 07:00 IST** (`.github/workflows/daily.yml`), it searches the last 3 days, scores the jobs, computes
+  **ATS keyword match %** per job, writes letters, and sends you only jobs above both thresholds
+  (`cloud.fit_min`, `cloud.ats_min`), e.g. `Fit 86 · ATS 86% · link`, plus a cover-letters file.
+* **Send the bot any job description or job link** (`.github/workflows/bot.yml` checks every ~10 min). It replies
+  with a **tailored resume (PDF + editable Word)**, ATS before→after, the changes made, the gaps it did *not* add
+  (with how to answer if asked), a cover letter and a recruiter message.
+* Reply `applied 3`, `interview 3`, `/top` or `/stats` to track progress.
+
+Privacy: your profile, resume source and career facts live in **GitHub secrets**. The job database is stored
+between runs as an **encrypted** Actions cache. Nothing personal is committed or printed to the public logs.
+Setup: `python run.py cloud-setup` (asks for your Telegram bot token and a free Gemini key, hidden as you type).
+After editing your resume: `python run.py cloud-update`.
+
+**Truthful tailoring:** `jobagent/tailor.py` uses only the MAIN resume and a private `career_facts.md`. A guard
+rejects any tech skill that is in neither, and gaps are reported to you instead of being added.
+
 ## Project layout
 
 ```

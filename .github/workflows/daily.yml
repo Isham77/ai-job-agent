@@ -1,0 +1,80 @@
+name: Daily job search
+
+on:
+  schedule:
+    - cron: "30 1 * * *"   # 07:00 IST every day
+  workflow_dispatch: {}    # "Run workflow" button for an on-demand run
+
+permissions:
+  contents: read
+  actions: write           # only used to keep the schedules enabled
+
+concurrency:
+  group: job-agent-state   # never run at the same time as the bot (they share the saved state)
+  cancel-in-progress: false
+
+jobs:
+  daily:
+    if: github.repository == 'Isham77/ai-job-agent'   # forks don't run with your secrets
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install
+        run: pip install -r requirements.txt
+
+      - name: Restore saved state
+        uses: actions/cache/restore@v4
+        with:
+          path: state.enc
+          key: state-${{ github.run_id }}
+          restore-keys: state-
+
+      - name: Load private data from secrets
+        env:
+          DATA_KEY: ${{ secrets.DATA_KEY }}
+          JOB_AGENT_PROFILE: ${{ secrets.JOB_AGENT_PROFILE }}
+          RESUME_HTML: ${{ secrets.RESUME_HTML }}
+          CAREER_FACTS: ${{ secrets.CAREER_FACTS }}
+        run: |
+          printf '%s' "$JOB_AGENT_PROFILE" > config/profile.yaml
+          printf '%s' "$RESUME_HTML" > resume/resume_MAIN.html
+          printf '%s' "$CAREER_FACTS" > config/career_facts.md
+          mkdir -p data
+          if [ -f state.enc ]; then openssl enc -d -aes-256-cbc -pbkdf2 -in state.enc -pass env:DATA_KEY | tar xzf -; fi
+
+      - name: Search, score and send to Telegram
+        env:
+          JOB_AGENT_LLM: gemini
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python run.py cloud-daily
+
+      - name: Save state (encrypted)
+        if: always()
+        env:
+          DATA_KEY: ${{ secrets.DATA_KEY }}
+        run: |
+          [ -f data/jobs.db ] || exit 0
+          tar czf - data/jobs.db $(ls data/*.json 2>/dev/null) | openssl enc -aes-256-cbc -pbkdf2 -out state.enc -pass env:DATA_KEY
+
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: state.enc
+          key: state-${{ github.run_id }}
+
+      - name: Keep the schedules enabled
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X PUT repos/${{ github.repository }}/actions/workflows/daily.yml/enable || true
+          gh api -X PUT repos/${{ github.repository }}/actions/workflows/bot.yml/enable || true

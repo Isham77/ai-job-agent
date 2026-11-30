@@ -151,3 +151,10 @@ apply:
   # true = on Greenhouse/Lever pages, press Submit by itself when every required
   # field is filled. Keep false until you've watched a few applications go through.
   auto_submit_career_pages: false
+
+# Cloud mode (GitHub Actions + Telegram). Only jobs passing BOTH thresholds reach your phone.
+cloud:
+  fit_min: 65        # AI recruiter-style fit score
+  ats_min: 60        # ATS keyword match % against your MAIN resume
+  top_n: 12          # max jobs per morning message
+  max_score: 150     # AI-scoring cap per morning run (free Gemini tier)

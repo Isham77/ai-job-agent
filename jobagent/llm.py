@@ -80,19 +80,35 @@ class LLM:
         key = os.getenv("GEMINI_API_KEY")
         if not key:
             raise LLMError("GEMINI_API_KEY not set in .env")
-        model = self.cfg.get("gemini_model", "gemini-2.5-flash")
-        r = requests.post(
-            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-            headers={"x-goog-api-key": key, "Content-Type": "application/json"},
-            json={"systemInstruction": {"parts": [{"text": system}]},
-                  "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                  "generationConfig": {"temperature": 0.4}},
-            timeout=180,
-        )
-        if r.status_code != 200:
-            raise LLMError(f"HTTP {r.status_code}: {r.text[:200]}")
-        parts = r.json()["candidates"][0]["content"]["parts"]
-        return "".join(p.get("text", "") for p in parts)
+        import time
+        models = list(dict.fromkeys([os.getenv("GEMINI_MODEL") or self.cfg.get("gemini_model", "gemini-2.5-flash"),
+                                     "gemini-flash-latest", "gemini-2.5-flash"]))
+        last = ""
+        for model in models:
+            for attempt in range(4):
+                wait = 6.5 - (time.time() - getattr(self, "_last_gemini", 0))  # free tier: ~10 requests/min
+                if wait > 0:
+                    time.sleep(wait)
+                self._last_gemini = time.time()
+                r = requests.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                    headers={"x-goog-api-key": key, "Content-Type": "application/json"},
+                    json={"systemInstruction": {"parts": [{"text": system}]},
+                          "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                          "generationConfig": {"temperature": 0.4}},
+                    timeout=240,
+                )
+                if r.status_code == 200:
+                    parts = r.json()["candidates"][0]["content"]["parts"]
+                    return "".join(p.get("text", "") for p in parts)
+                last = f"{model}: HTTP {r.status_code}: {r.text[:160]}"
+                if r.status_code == 404:
+                    break  # model name retired - try the next one
+                if r.status_code in (429, 500, 503):
+                    time.sleep(20 * (attempt + 1))  # busy / rate-limited - back off
+                    continue
+                raise LLMError(last)
+        raise LLMError(last or "Gemini unavailable")
 
 
 def extract_json(text):
