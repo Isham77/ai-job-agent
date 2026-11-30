@@ -1,0 +1,20 @@
+# --- never commit: secrets and saved website logins ---
+.env
+data/browser-profile/
+
+# --- generated / large / changes every run ---
+data/jobs.db
+data/*.db-journal
+output/
+resume/*.png
+
+# --- python ---
+__pycache__/
+*.pyc
+.venv/
+
+# --- personal: your real details and resumes stay on your machine ---
+config/profile.yaml
+resume/*.pdf
+resume/resume_*.html
+scripts/

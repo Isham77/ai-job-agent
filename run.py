@@ -1,0 +1,305 @@
+"""Job Agent - finds, scores, writes and helps apply.
+
+  python run.py check            is my profile/resume ready to send?
+  python run.py daily            find + score + letters + dashboard   (run once a day)
+  python run.py daily --deep     same, but looks back 14 days with more results per search
+  python run.py find [--deep] [--sites naukri,indeed,linkedin,careers,startups,bigco]
+  python run.py score            AI-score jobs that passed the filter
+  python run.py write [--redo]   write cover letters for the best matches
+  python run.py apply [--only ID1,ID2]   open ready jobs one by one and fill the forms
+  python run.py report           how effective is the agent? funnel, sources, skill gaps
+  python run.py export           save all cover letters as text files in output/letters/
+  python run.py recheck          remove ready jobs that have closed since they were found
+  python run.py top [N]          list your top N priority jobs with links (default 20)
+  python run.py dashboard        rebuild output/dashboard.html and open it
+  python run.py mark ID applied|skipped|later|interview|rejected|offer
+"""
+import sys
+import time
+import webbrowser
+from collections import Counter
+from datetime import datetime
+from pathlib import Path
+
+import yaml
+from dotenv import load_dotenv
+
+from jobagent import apply, dashboard, match, recheck, sources, sources_extra
+from jobagent.db import DB
+from jobagent.llm import LLM
+
+ROOT = Path(__file__).resolve().parent
+DISCOVERED = ROOT / "data" / "discovered_companies.json"
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+def load():
+    import os
+    load_dotenv(ROOT / ".env")
+    cfg = yaml.safe_load((ROOT / "config" / "settings.yaml").read_text(encoding="utf-8"))
+    prof_path = ROOT / "config" / "profile.yaml"
+    if not prof_path.exists() and os.getenv("JOB_AGENT_PROFILE"):
+        prof_path.write_text(os.environ["JOB_AGENT_PROFILE"], encoding="utf-8")  # cloud: profile from a secret
+    if not prof_path.exists():
+        sys.exit("No config/profile.yaml yet. Copy config/profile.example.yaml to config/profile.yaml and fill it in.")
+    profile = yaml.safe_load(prof_path.read_text(encoding="utf-8"))
+    cfg["_preferred_locations"] = profile.get("preferred_locations")
+    return cfg, profile, DB(ROOT / "data" / "jobs.db")
+
+
+def cmd_check(cfg, profile, db, args):
+    probs = match.profile_problems(profile)
+    llm = LLM(cfg["llm"], ROOT / "data")
+    log(f"AI available: {', '.join(llm.available()) or 'NONE - see README'}")
+    if probs:
+        log("NOT READY TO APPLY - fix these first:")
+        for p in probs:
+            log(f"  - {p}")
+    else:
+        log("Profile and resume look ready to send.")
+    return not probs
+
+
+def cmd_find(cfg, profile, db, args):
+    t0 = time.time()
+    s = cfg["search"]
+    if "--deep" in args:
+        s["hours_old"] = s.get("deep_hours_old", 336)
+        s["results_per_site"] = {k: int(v * 1.6) for k, v in (s.get("results_per_site") or {}).items()}
+        for k in ("cutshort", "wellfound"):
+            cfg[k]["pages_each"] = cfg[k].get("pages_each", 2) + 2
+        cfg["instahyre"]["max_each"] = cfg["instahyre"].get("max_each", 105) * 2
+        log(f"DEEP search: last {s['hours_old'] // 24} days, more results per search.")
+    groups = {"naukri", "indeed", "linkedin", "careers", "startups", "bigco"}
+    if "--sites" in args:
+        groups = set(args[args.index("--sites") + 1].split(","))
+    s["sites"] = [x for x in s["sites"] if x in groups]
+
+    stats = sources_extra.Stats()
+    known, added = sources_extra.discover(db, DISCOVERED)
+    if added:
+        log(f"Discovered {len(added)} new company career boards from earlier jobs: {', '.join(added[:12])}"
+            f"{' ...' if len(added) > 12 else ''}")
+    title_ok = lambda t: match.title_problem(t, cfg) is None
+
+    stages = [n for n, on in (("job boards", bool(s["sites"])), ("startups", "startups" in groups),
+                              ("careers", "careers" in groups), ("bigco", "bigco" in groups),
+                              ("linkedin details", "linkedin" in s["sites"])) if on]
+    stage = lambda name: f"[stage {stages.index(name) + 1}/{len(stages)}, {round((time.time() - t0) / 60, 1)} min] "
+
+    jobs = []
+    if s["sites"]:
+        log(stage("job boards") + f"Job boards ({', '.join(s['sites'])}) - no login...")
+        jobs += sources.from_job_boards(cfg, log, stats)
+    if "startups" in groups:
+        log(stage("startups") + "Startup boards (Cutshort, Wellfound, Instahyre)...")
+        for fn in (sources_extra.cutshort, sources_extra.wellfound, sources_extra.instahyre):
+            try:
+                jobs += fn(cfg, log, stats)
+            except Exception as e:
+                stats.error(fn.__name__, e)
+                log(f"  {fn.__name__} failed: {e}")
+    if "careers" in groups:
+        log(stage("careers") + "Company career boards (Greenhouse, Lever, Ashby)...")
+        jobs += sources.from_career_boards(cfg, ROOT / "data" / "ats_cache.json", log, stats, known)
+    if "bigco" in groups:
+        log(stage("bigco") + "Big-company career systems (Workday, SmartRecruiters)...")
+        jobs += sources_extra.big_company_boards(cfg, known, title_ok, log, stats)
+
+    per = Counter()
+    new = passed = 0
+    seen = set()
+    for j in jobs:
+        if not j["title"] or not j["url"] or j["id"] in seen or db.exists(j):
+            continue
+        seen.add(j["id"])
+        reason = match.quick_filter(j, cfg, profile)
+        j["status"] = "filtered" if reason else "candidate"
+        j["filter_reason"] = reason
+        j["kw"] = match.keyword_score(j, cfg)
+        db.insert(j)
+        new += 1
+        per[(j["site"], "new")] += 1
+        if not reason:
+            passed += 1
+            per[(j["site"], "passed")] += 1
+    db.commit()
+
+    if "linkedin" in s["sites"]:
+        log(stage("linkedin details") + "LinkedIn job descriptions...")
+        sources_extra.enrich_linkedin(db, cfg, log, lambda j: match.quick_filter(j, cfg, profile))
+
+    st = stats.as_dict()
+    for site in set(list(st) + [k[0] for k in per]):
+        st.setdefault(site, {"listings": 0, "errors": []})
+        st[site]["new"] = per[(site, "new")]
+        st[site]["passed"] = per[(site, "passed")]
+    db.log_run("find", {"sources": st, "listings": len(jobs), "new": new, "passed": passed,
+                        "minutes": round((time.time() - t0) / 60, 1), "deep": "--deep" in args})
+    log(f"\nFound {len(jobs)} listings -> {new} new -> {passed} passed the quick filter "
+        f"({round((time.time() - t0) / 60, 1)} min).")
+
+
+def cmd_score(cfg, profile, db, args):
+    log("AI scoring...")
+    match.score_jobs(db, LLM(cfg["llm"], ROOT / "data"), cfg, profile, log)
+    match.update_priorities(db, cfg)
+
+
+def cmd_write(cfg, profile, db, args):
+    log("Writing cover letters for the best matches...")
+    match.update_priorities(db, cfg)
+    match.write_letters(db, LLM(cfg["llm"], ROOT / "data"), cfg, profile, log, redo="--redo" in args)
+    cmd_export(cfg, profile, db, args)
+
+
+def cmd_top(cfg, profile, db, args):
+    """Print your top-priority ready jobs with links (default 20)."""
+    n = int(args[0]) if args and args[0].isdigit() else 20
+    match.update_priorities(db, cfg)
+    rows = db.where("status='ready' ORDER BY priority DESC LIMIT ?", (n,))
+    log(f"Top {len(rows)} jobs to apply to (priority = AI score + location, freshness, salary bonuses):\n")
+    for i, j in enumerate(rows, 1):
+        log(f"{i:3}. [{j['priority']:5.1f} | score {j['score']}] {j['title'][:55]} @ {j['company'][:28]}")
+        log(f"      {j['location'][:40]} | {j['salary'] or 'salary not listed'} | {j['site']}")
+        log(f"      {j['apply_url'] or j['url']}")
+    log("\nCover letters: output/letters/ (same order).  Done one?  python run.py mark ID applied")
+
+
+def cmd_recheck(cfg, profile, db, args):
+    log("Checking which ready/matched jobs are still open...")
+    recheck.recheck(db, log)
+
+
+def cmd_export(cfg, profile, db, args):
+    """Save every ready cover letter as a text file in output/letters/ (best first)."""
+    import re as _re
+    out = ROOT / "output" / "letters"
+    out.mkdir(parents=True, exist_ok=True)
+    for old in out.glob("*.txt"):
+        old.unlink()
+    rows = db.where("status IN ('ready','later') AND cover_letter IS NOT NULL ORDER BY coalesce(priority, score) DESC")
+    for rank, j in enumerate(rows, 1):
+        safe = _re.sub(r'[<>:"/\\|?*\r\n]+', " ", f"{j['company']} - {j['title']}").strip()[:90]
+        body = (f"{j['title']} @ {j['company']}\n{j['location']} | {j['salary'] or 'salary not listed'} | via {j['site']}\n"
+                f"Apply: {j['apply_url'] or j['url']}\nScore {j['score']} | priority {j['priority']} | {j['score_reason']}\n"
+                + (f"Recruiter email: {j['emails']}\n" if j.get("emails") else "")
+                + "\n" + "-" * 60 + "\n\n" + j["cover_letter"].strip() + "\n\n" + "-" * 60
+                + f"\nShort pitch (for 'why you?' boxes / recruiter messages):\n{j.get('pitch') or ''}\n")
+        (out / f"{rank:03d} {safe}.txt").write_text(body, encoding="utf-8")
+    log(f"Exported {len(rows)} cover letters to {out}")
+
+
+def cmd_dashboard(cfg, profile, db, args, open_it=True):
+    match.update_priorities(db, cfg)
+    p = dashboard.build(db, ROOT / "output" / "dashboard.html", datetime.now().strftime("%d %b %Y, %H:%M"),
+                        profile)
+    log(f"Dashboard: {p}")
+    if open_it and "--no-open" not in args:
+        webbrowser.open(p.as_uri())
+
+
+def cmd_daily(cfg, profile, db, args):
+    cmd_find(cfg, profile, db, args)
+    cmd_score(cfg, profile, db, args)
+    cmd_write(cfg, profile, db, args)
+    cmd_report(cfg, profile, db, args)
+    cmd_dashboard(cfg, profile, db, args)
+    probs = match.profile_problems(profile)
+    if probs:
+        log("\nReminder - before applying, fix: " + "; ".join(probs))
+
+
+def cmd_apply(cfg, profile, db, args):
+    if not cmd_check(cfg, profile, db, args):
+        log("\nApplying is blocked until the items above are fixed (so no company sees a half-done resume).")
+        return
+    match.update_priorities(db, cfg)
+    only = args[args.index("--only") + 1].split(",") if "--only" in args else None
+    apply.run(db, cfg, profile, ROOT, log, only=only)
+    cmd_dashboard(cfg, profile, db, args, open_it=False)
+
+
+def cmd_report(cfg, profile, db, args):
+    q = lambda sql, *a: db.con.execute(sql, a).fetchone()[0]
+    min_score = cfg["llm"]["min_score"]
+    log("\n" + "=" * 72 + "\nEFFECTIVENESS REPORT\n" + "=" * 72)
+    total = q("SELECT count(*) FROM jobs")
+    log(f"Jobs in database: {total}")
+    log(f"  removed by quick filter : {q('SELECT count(*) FROM jobs WHERE status=?', 'filtered')}")
+    log(f"  waiting for AI score    : {q('SELECT count(*) FROM jobs WHERE status=?', 'candidate')}")
+    log(f"  scored                  : {q('SELECT count(*) FROM jobs WHERE score IS NOT NULL')}")
+    log(f"  good match (>= {min_score})      : {q('SELECT count(*) FROM jobs WHERE score>=?', min_score)}")
+    log(f"  strong match (>= 65)    : {q('SELECT count(*) FROM jobs WHERE score>=65')}")
+    log(f"  letter ready            : {q('SELECT count(*) FROM jobs WHERE status=?', 'ready')}")
+    for st in ("applied", "interview", "offer", "rejected"):
+        log(f"  {st:24}: {q('SELECT count(*) FROM jobs WHERE status=?', st)}")
+
+    log("\nBy source (all time):  found -> passed filter -> scored -> good match")
+    rows = db.con.execute(
+        "SELECT site, count(*), sum(status!='filtered'), sum(score IS NOT NULL), sum(score>=?), "
+        "round(avg(score),0) FROM jobs GROUP BY site ORDER BY sum(score>=?) DESC, count(*) DESC",
+        (min_score, min_score)).fetchall()
+    for site, n, p, s, g, a in rows:
+        log(f"  {site:16} {n:6} -> {p or 0:5} -> {s or 0:5} -> {g or 0:4}   avg score {a if a is not None else '-'}")
+
+    runs = db.runs("find", 1)
+    if runs:
+        ts, _, r = runs[0]
+        log(f"\nLast search ({ts}, {r.get('minutes')} min{', deep' if r.get('deep') else ''}): "
+            f"{r['listings']} listings, {r['new']} new, {r['passed']} passed")
+        for site, v in sorted(r["sources"].items(), key=lambda kv: -kv[1].get("passed", 0)):
+            errs = v.get("errors") or []
+            flag = f"   PROBLEMS: {len(errs)} (e.g. {errs[0][:80]})" if errs else ""
+            log(f"  {site:16} listings {v.get('listings', 0):5}  new {v.get('new', 0):5}  passed {v.get('passed', 0):4}{flag}")
+
+    log("\nWhy jobs were filtered out (top reasons):")
+    for reason, n in db.con.execute(
+            "SELECT CASE WHEN filter_reason LIKE 'asks %' THEN 'asks more years than you have' "
+            "WHEN filter_reason LIKE 'title has%' THEN 'senior / non-dev title' "
+            "WHEN filter_reason LIKE 'pays max%' THEN 'listed salary below your minimum' "
+            "ELSE filter_reason END r, count(*) FROM jobs WHERE status='filtered' GROUP BY r ORDER BY 2 DESC LIMIT 6"):
+        log(f"  {n:6}  {reason}")
+
+    gaps = Counter()
+    for (m,) in db.con.execute("SELECT missing FROM jobs WHERE score>=35 AND missing IS NOT NULL AND missing!=''"):
+        for g in m.split(","):
+            g = g.strip().lower()
+            if g and "year" not in g and "experience" not in g and len(g) < 40:
+                gaps[g] += 1
+    if gaps:
+        log("\nSkill gaps holding you back (missing in jobs scoring 35+):")
+        for g, n in gaps.most_common(12):
+            log(f"  {n:4} jobs want  {g}")
+    sal = db.con.execute("SELECT salary_fit, count(*) FROM jobs WHERE score>=? GROUP BY 1", (min_score,)).fetchall()
+    if sal:
+        log("\nSalary outlook for good matches: " + ", ".join(f"{k or 'unknown'} {n}" for k, n in sal))
+    log("=" * 72)
+
+
+def cmd_mark(cfg, profile, db, args):
+    allowed = ("applied", "skipped", "later", "ready", "interview", "rejected", "offer")
+    if len(args) < 2 or args[1] not in allowed:
+        log("usage: python run.py mark ID " + "|".join(allowed))
+        return
+    fields = {"status": args[1]}
+    if args[1] == "applied":
+        fields["applied_at"] = datetime.now().isoformat(timespec="seconds")
+    db.update(args[0], **fields)
+    log("ok")
+
+
+COMMANDS = {"check": cmd_check, "find": cmd_find, "score": cmd_score, "write": cmd_write,
+            "daily": cmd_daily, "apply": cmd_apply, "dashboard": cmd_dashboard, "mark": cmd_mark,
+            "report": cmd_report, "export": cmd_export, "recheck": cmd_recheck, "top": cmd_top}
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
+        print(__doc__)
+        sys.exit(0)
+    cfg, profile, db = load()
+    COMMANDS[sys.argv[1]](cfg, profile, db, sys.argv[2:])

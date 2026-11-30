@@ -1,0 +1,153 @@
+# ---------------------------------------------------------------
+#  HOW THE AGENT SEARCHES, SCORES AND APPLIES
+# ---------------------------------------------------------------
+
+search:
+  terms:
+    - java developer
+    - java backend developer
+    - spring boot developer
+    - java full stack developer
+    - python developer
+    - python backend developer
+    - django developer
+    - backend developer
+    - full stack developer
+    - software engineer
+    - sde 1
+    - .net developer
+  locations: [Bengaluru, India]   # Bengaluru first so its jobs aren't crowded out
+  # naukri, indeed and linkedin are searched WITHOUT logging in (read-only).
+  sites: [naukri, indeed, linkedin]
+  results_per_site: {naukri: 50, indeed: 40, linkedin: 40}
+  hours_old: 72                  # normal daily run: last 3 days
+  deep_hours_old: 336            # "--deep": last 14 days
+  linkedin_full_descriptions: false   # fetched later, only for jobs that pass the filter
+  linkedin_enrich_max: 80
+  linkedin_enrich_pause: 4
+  pause_seconds: 2
+  linkedin_pause_seconds: 12
+  linkedin_retry_wait: 45
+
+# Startup job boards (no login needed to read; you apply on their site).
+cutshort:
+  pages_each: 2                  # 50 jobs per page
+  pages:
+    - java-jobs-in-bangalore-bengaluru
+    - spring-boot-jobs-in-bangalore-bengaluru
+    - python-jobs-in-bangalore-bengaluru
+    - django-jobs-in-bangalore-bengaluru
+    - backend-developer-jobs-in-bangalore-bengaluru
+    - full-stack-developer-jobs-in-bangalore-bengaluru
+    - java-jobs
+    - python-jobs
+wellfound:
+  pages_each: 2
+  pages:
+    - l/software-engineer/bangalore
+    - l/backend-engineer/bangalore
+    - l/full-stack-engineer/bangalore
+instahyre:
+  location: Bangalore
+  years: 2                       # Instahyre only returns jobs suitable for this experience
+  max_each: 105
+  queries: [skills=java, skills=spring, skills=python, skills=django, job_functions=10, job_functions=1]
+
+# Company career boards (Greenhouse / Lever / Ashby). Names are tried on all
+# three; force one with "lever:company". New ones are also discovered
+# automatically from the apply links of jobs found elsewhere.
+ats_companies:
+  - razorpay
+  - cred
+  - groww
+  - phonepe
+  - meesho
+  - swiggy
+  - postman
+  - browserstack
+  - hackerrank
+  - chargebee
+  - hasura
+  - setu
+  - jupiter
+  - zeta
+  - druva
+  - innovaccer
+  - sharechat
+  - dream11
+  - inmobi
+  - rapido
+  - cleartax
+  - smallcase
+  - juspay
+  - games24x7
+  - navi
+  - acko
+  - plum
+  - darwinbox
+  - leadsquared
+  - whatfix
+  - mindtickle
+  - observeai
+  - atlan
+  - rocketlane
+  - spotdraft
+  - stripe
+  - databricks
+  - rubrik
+  - twilio
+  - okta
+
+# Big-company career systems. Format for Workday: "<tenant>.<wdN>/<site>".
+workday:
+  - hp.wd5/ExternalCareerSite
+  - arcticwolf.wd1/External
+  - q2ebanking.wd5/Q2
+  - onemagnify.wd5/OneMagnify_Careers
+  - nvidia.wd5/NVIDIAExternalCareerSite
+  - salesforce.wd12/External_Career_Site
+  - adobe.wd5/external_experienced
+  - intel.wd1/External
+  - walmart.wd5/WalmartExternal
+  - mastercard.wd1/CorporateCareers
+  - dell.wd1/External
+  - target.wd5/targetcareers
+  - paypal.wd1/jobs
+smartrecruiters:
+  - BoschGroup
+  - Visa
+  - ServiceNow
+  - Freshworks
+career_search_terms: [java, python, backend, full stack, software engineer]
+
+# Your skills - used for a free pre-score so the AI reads the best jobs first.
+skill_keywords: [java, spring, spring boot, spring security, hibernate, jpa, python, django, fastapi, flask,
+                 "c#", .net, asp.net, react, reactjs, redux, vue, vuejs, typescript, javascript,
+                 mysql, postgresql, sql, rest, restful, api, microservices, git, tailwind]
+
+filters:
+  title_must_match: [developer, engineer, sde, programmer, full stack, fullstack, backend, back-end, python, java, .net, react]
+  title_exclude: [senior, sr., " sr ", lead, principal, staff, manager, head, architect, director, vp, intern, trainee,
+                  fresher, sales, support, qa, test, sdet, devops, data scientist, data engineer, ml engineer,
+                  machine learning, android, ios, embedded, civil, mechanical, electrical, network, salesforce,
+                  " sap ", mainframe, "iii", " iv"]
+  max_years_required: 3          # skip jobs whose MINIMUM experience is above this (you have ~2)
+  exclude_companies: []
+
+llm:
+  provider: claude               # claude (your Claude login, no key) | gemini (free key in .env) | none
+  fallback: gemini
+  claude_score_model: haiku
+  claude_write_model: sonnet
+  gemini_model: gemini-2.5-flash
+  score_batch_size: 15
+  write_batch_size: 5
+  max_score_per_run: 250         # caps Claude usage per run; the rest are scored next run
+  min_score: 50                  # jobs at or above this get a cover letter
+  max_letters_per_run: 25
+
+apply:
+  daily_limit: 25
+  # true = on Greenhouse/Lever pages, press Submit by itself when every required
+  # field is filled. Keep false until you've watched a few applications go through.
+  auto_submit_career_pages: false

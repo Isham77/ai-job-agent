@@ -1,0 +1,46 @@
+# ---------------------------------------------------------------
+#  YOUR DETAILS - copy this file to config/profile.yaml and fill it in.
+#  config/profile.yaml is git-ignored, so your details never leave your machine.
+#  (In the cloud, the same YAML goes into a secret - see README.)
+#  Never put passwords here.
+# ---------------------------------------------------------------
+
+first_name: Your
+last_name: Name
+email: you@example.com
+phone: "+91 90000 00000"
+city: Bengaluru
+state: Karnataka
+country: India
+linkedin: https://www.linkedin.com/in/your-profile
+github: ""
+portfolio: ""
+
+# The resume PDF that gets uploaded and that the AI scores jobs against.
+resume_pdf: "resume/Your_Name_Resume_MAIN.pdf"
+
+current_company: Your Company
+current_title: Software Engineer
+years_experience: 2
+current_ctc: "X LPA"
+expected_ctc: "Y LPA"
+expected_ctc_min_lpa: 12          # jobs that list a lower max salary are skipped
+notice_period: "30 days"
+notice_days: 30
+willing_to_relocate: true
+work_authorization: "Indian citizen, no sponsorship needed for India"
+
+target_roles:
+  - Backend Developer (Java / Spring Boot)
+  - Full Stack Developer
+  - Python Developer
+
+# Used for the location bonus in the priority score.
+preferred_locations: [Bengaluru, Remote (India)]
+
+# One line used in referral messages: "... with N years of experience in <pitch_skills>"
+pitch_skills: "Java/Spring Boot, Python and React"
+
+# Anything true about you that is NOT in the resume yet. Never add anything untrue.
+extra_notes: |
+  Wants backend / full-stack roles; not frontend-only roles.
