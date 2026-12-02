@@ -17,6 +17,7 @@
   python run.py cloud-setup      one-time: connect Telegram + Gemini, save secrets to GitHub
   python run.py cloud-update     after changing your MAIN resume/profile: update the cloud copy
   python run.py telegram-local   one-time: laptop searches also send their best jobs to Telegram
+  python run.py ai-local         one-time: save a long-lived Claude token + Gemini backup key on this laptop
   python run.py dashboard        rebuild output/dashboard.html and open it
   python run.py mark ID applied|skipped|later|interview|rejected|offer
 """
@@ -190,6 +191,34 @@ def send_laptop_digest(cfg, profile, db):
     picked = cloud.pick_digest(db, cfg)
     match.write_letters(db, LLM(cfg["llm"], ROOT / "data"), cfg, profile, log, ids=[j["id"] for j in picked])
     cloud.digest(db, cfg, ROOT, log, picked, laptop=True)
+
+
+def cmd_ai_local(cfg, profile, db, args):
+    """One-time: save a long-lived Claude token and/or a Gemini backup key in .env (this laptop only)."""
+    import getpass
+    env = ROOT / ".env"
+    lines = env.read_text(encoding="utf-8").splitlines() if env.exists() else []
+    vals = {}
+    tok = getpass.getpass("Paste the Claude token from 'claude setup-token' (hidden, Enter to skip): ").strip()
+    if tok:
+        vals["CLAUDE_CODE_OAUTH_TOKEN"] = tok
+    key = getpass.getpass("Paste your Gemini API key as a backup (hidden, Enter to skip): ").strip()
+    if key:
+        vals["GEMINI_API_KEY"] = key
+    if not vals:
+        sys.exit("Nothing entered - nothing changed.")
+    lines = [l for l in lines if l.split("=", 1)[0] not in vals] + [f"{k}={v}" for k, v in vals.items()]
+    env.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    os.environ.update(vals)
+    log(f"Saved {', '.join(vals)} to .env (git-ignored, stays on this laptop). Testing...")
+    llm = LLM(cfg["llm"], ROOT / "data")
+    for prov in (["claude"] if "CLAUDE_CODE_OAUTH_TOKEN" in vals else []) + (["gemini"] if "GEMINI_API_KEY" in vals else []):
+        try:
+            reply = llm._claude("Be concise.", "Reply with exactly: OK", "haiku") if prov == "claude" else \
+                llm._gemini("Be concise.", "Reply with exactly: OK")
+            log(f"  {prov}: works ({reply.strip()[:20]})")
+        except Exception as e:
+            log(f"  {prov}: FAILED - {str(e)[:150]}")
 
 
 def cmd_telegram_local(cfg, profile, db, args):
@@ -409,7 +438,7 @@ COMMANDS = {"check": cmd_check, "find": cmd_find, "score": cmd_score, "write": c
             "daily": cmd_daily, "apply": cmd_apply, "dashboard": cmd_dashboard, "mark": cmd_mark,
             "report": cmd_report, "export": cmd_export, "recheck": cmd_recheck, "top": cmd_top, "cloud-daily": cmd_cloud_daily, "bot": cmd_bot,
             "tailor": cmd_tailor, "cloud-setup": cmd_cloud_setup, "cloud-update": cmd_cloud_update,
-            "telegram-local": cmd_telegram_local}
+            "telegram-local": cmd_telegram_local, "ai-local": cmd_ai_local}
 
 if __name__ == "__main__":
     if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
