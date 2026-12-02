@@ -17,9 +17,14 @@ INDIA_WORDS = ("india", "bengaluru", "bangalore", "mangalore", "mangaluru", "hyd
                "ahmedabad", "kolkata", "coimbatore", "jaipur", "karnataka", "kerala")
 
 
+ABROAD_WORDS = ("uae", "united arab emirates", "dubai", "abu dhabi", "saudi", "riyadh", "jeddah", "qatar", "doha",
+                "singapore", "malaysia", "kuala lumpur", "remote")
+
+
 def in_india(text):
+    """True for India - and for the chosen abroad regions / remote (name kept for compatibility)."""
     t = (text or "").lower()
-    return any(w in t for w in INDIA_WORDS)
+    return any(w in t for w in INDIA_WORDS) or any(w in t for w in ABROAD_WORDS)
 
 
 class Stats:

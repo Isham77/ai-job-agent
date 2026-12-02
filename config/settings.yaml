@@ -17,6 +17,16 @@ search:
     - sde 1
     - .net developer
   locations: [Bengaluru, India]   # Bengaluru first so its jobs aren't crowded out
+  # Abroad (visa-sponsoring regions + remote). Shorter term list keeps the run time reasonable.
+  abroad_terms: [java developer, python developer, backend developer, full stack developer]
+  abroad:
+    - {location: United Arab Emirates, country: united arab emirates, sites: [linkedin, indeed]}
+    - {location: Saudi Arabia, country: saudi arabia, sites: [linkedin, indeed]}
+    - {location: Qatar, country: qatar, sites: [linkedin, indeed]}
+    - {location: Singapore, country: singapore, sites: [linkedin, indeed]}
+    - {location: Malaysia, country: malaysia, sites: [linkedin, indeed]}
+    - {location: Worldwide, sites: [linkedin], remote: true}
+    - {sites: [bayt]}                  # Bayt = largest Gulf job site
   # naukri, indeed and linkedin are searched WITHOUT logging in (read-only).
   sites: [naukri, indeed, linkedin]
   results_per_site: {naukri: 50, indeed: 40, linkedin: 40}

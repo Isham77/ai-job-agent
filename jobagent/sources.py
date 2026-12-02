@@ -80,7 +80,9 @@ def find_emails(*texts):
     return ", ".join(found[:3])
 
 
-def from_job_boards(cfg, log, stats=None):
+def from_job_boards(cfg, log, stats=None, abroad=True):
+    """India searches (sites x locations x terms) plus, if configured, abroad searches
+    (Gulf, Singapore/Malaysia, remote worldwide, Bayt) with a shorter list of terms."""
     from jobspy import scrape_jobs
 
     s = cfg["search"]
@@ -88,31 +90,42 @@ def from_job_boards(cfg, log, stats=None):
     per_site = s.get("results_per_site") or {}
     locations = s.get("locations") or [s.get("location", "India")]
 
-    def fetch(site, term, loc):
-        return scrape_jobs(
-            site_name=[site], search_term=term, location=loc,
-            results_wanted=per_site.get(site, s.get("results_per_search", 25)), hours_old=s["hours_old"],
-            country_indeed="India",
-            linkedin_fetch_description=s.get("linkedin_full_descriptions", False),
-            verbose=0,
-        )
+    # task = (site, term, location, indeed country, remote-only)
+    tasks = [(site, term, loc, "India", False) for site in s["sites"] for loc in locations for term in s["terms"]]
+    if abroad:
+        for a in s.get("abroad") or []:
+            for site in a.get("sites", []):
+                if site != "bayt" and site not in s["sites"]:
+                    continue  # e.g. "--sites naukri" run: skip abroad LinkedIn/Indeed
+                for term in s.get("abroad_terms") or s["terms"]:
+                    tasks.append((site, term, a.get("location", ""), a.get("country", "India"), a.get("remote", False)))
 
-    total = len(s["sites"]) * len(locations) * len(s["terms"])
+    def fetch(site, term, loc, country, remote):
+        kw = dict(site_name=[site], search_term=term,
+                  results_wanted=per_site.get(site, s.get("results_per_search", 25)), hours_old=s["hours_old"],
+                  country_indeed=country, linkedin_fetch_description=s.get("linkedin_full_descriptions", False),
+                  verbose=0)
+        if loc:
+            kw["location"] = loc
+        if remote:
+            kw["is_remote"] = True
+        return scrape_jobs(**kw)
+
+    total = len(tasks)
     done = 0
     t0 = time.time()
-    for site in s["sites"]:
-        for loc in locations:
-            for term in s["terms"]:
+    for site, term, loc, country, remote in tasks:
+            for _once in (0,):
                 done += 1
                 if done > 1 and done % 6 == 1:
                     eta = (time.time() - t0) / (done - 1) * (total - done + 1) / 60
                     log(f"  -- searches {done - 1}/{total} done, ~{eta:.0f} min left --")
                 try:
-                    df = fetch(site, term, loc)
+                    df = fetch(site, term, loc, country, remote)
                     if site == "linkedin" and len(df) == 0:
                         # LinkedIn rate-limits guests; wait and try once more
                         time.sleep(s.get("linkedin_retry_wait", 45))
-                        df = fetch(site, term, loc)
+                        df = fetch(site, term, loc, country, remote)
                         if len(df) == 0 and stats:
                             stats.error("linkedin", f"blocked/empty: {term} @ {loc}")
                 except Exception as e:  # one site failing must not stop the rest
@@ -144,7 +157,7 @@ def from_job_boards(cfg, log, stats=None):
                     )
                     j["emails"] = find_emails(r.get("emails"), desc)
                     out.append(j)
-                log(f"  {site:8} {loc[:10]:10} {term:24} {len(df)} jobs")
+                log(f"  {site:8} {(loc or country)[:12]:12} {term:24} {len(df)} jobs")
                 time.sleep(s.get("linkedin_pause_seconds", 15) if site == "linkedin" else s.get("pause_seconds", 2))
     return out
 

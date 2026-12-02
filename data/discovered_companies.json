@@ -49,7 +49,27 @@
   "salesforce.wd12/External_Career_Site",
   "intel.wd1/External",
   "mastercard.wd1/CorporateCareers",
-  "target.wd5/targetcareers"
+  "target.wd5/targetcareers",
+  "telstra.wd3/Telstra_Careers",
+  "unisys.wd5/External",
+  "alcon.wd5/careers_alcon",
+  "cba.wd3/commbank_careers",
+  "cloudera.wd5/External_Career",
+  "clearwateranalytics.wd1/Clearwater_Analytics_Careers",
+  "visa.wd5/Visa",
+  "philips.wd3/jobs-and-careers",
+  "meredith.wd5/EXT",
+  "mavenir.wd1/Mavenir_Careers",
+  "ntrs.wd1/northerntrust",
+  "chevron.wd5/jobs",
+  "candescent.wd501/Hiring",
+  "postman.wd108/careers",
+  "advanceauto.wd5/AdvanceExternalCareers",
+  "accelya.wd103/Careers",
+  "ncr.wd1/ext_apac",
+  "crowe.wd12/External_Careers",
+  "adobe.wd5/external_experienced",
+  "ascendperformancematerials.wd1/Ascend"
  ],
  "lever": [
   "cred",
@@ -59,7 +79,9 @@
   "pditechnologies",
   "bpmcpa",
   "gohighlevel",
-  "cin7"
+  "cin7",
+  "omnidian",
+  "hevodata"
  ],
  "greenhouse": [
   "hackerrank",
@@ -79,6 +101,10 @@
   "OteemoInc",
   "SAPITBusinessSysteme",
   "TelefonicaTech",
-  "ServiceNow"
+  "ServiceNow",
+  "Endava",
+  "HMGroup",
+  "RenesasElectronics",
+  "CRUX1"
  ]
 }

@@ -86,6 +86,9 @@ def cmd_find(cfg, profile, db, args):
     groups = {"naukri", "indeed", "linkedin", "careers", "startups", "bigco"}
     if "--sites" in args:
         groups = set(args[args.index("--sites") + 1].split(","))
+    if "--abroad-only" in args:  # only the Gulf / Singapore / Malaysia / remote searches
+        s["terms"] = []
+        groups = {"linkedin", "indeed"}
     s["sites"] = [x for x in s["sites"] if x in groups]
 
     stats = sources_extra.Stats()

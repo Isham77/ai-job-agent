@@ -12,6 +12,32 @@ INDIA = ["india", "bengaluru", "bangalore", "mangalore", "mangaluru", "hyderabad
 # sites that were already searched for India - only reject clearly foreign locations
 BOARD_SITES = {"linkedin", "indeed", "naukri", "glassdoor", "cutshort", "instahyre", "workday", "smartrecruiters"}
 
+# Abroad regions where employers commonly sponsor visas for Indian developers (see search.abroad in settings)
+ABROAD = ["uae", "united arab emirates", "dubai", "abu dhabi", "sharjah", "ajman", "saudi", "riyadh", "jeddah",
+          "dammam", "khobar", "qatar", "doha", "singapore", "malaysia", "kuala lumpur", "penang", "cyberjaya",
+          "selangor", "petaling jaya"]
+REMOTE_OK = ["worldwide", "anywhere", "global", "apac", "asia", "india"]
+REMOTE_ELSEWHERE = ["united states", "usa", " us", "(us", "us)", "canada", "united kingdom", " uk", "europe", "emea",
+                    "latam", "latin america", "germany", "australia", "new zealand", "mexico", "brazil"]
+
+
+def location_problem(job, cfg):
+    """None if the job is in India, a chosen abroad region, or remote you can do from India."""
+    loc = f" {(job.get('location') or '').lower()} "
+    desc = (job.get("description") or "").lower()[:3000]
+    india = [w for w in INDIA if w not in ("remote", "anywhere")]
+    if any(w in loc for w in india) or any(w in loc for w in ABROAD):
+        return None
+    if "remote" in loc or "anywhere" in loc or "worldwide" in loc:
+        if any(w in loc for w in REMOTE_ELSEWHERE) and not any(w in loc for w in REMOTE_OK):
+            return "remote, but only for another country"
+        return None
+    if not loc.strip() and job["site"] in BOARD_SITES:
+        return None  # searched for India / abroad already, location just not given
+    if job["site"] in BOARD_SITES and "india" in desc:
+        return None
+    return "outside your regions"
+
 PLACEHOLDER = re.compile(r"\[(add|job title|start|what you|a result|one line|your part|a real|degree|"
                          r"college|years|certifications)[^\]]*\]|you@example\.com|00000 00000", re.I)
 
@@ -89,14 +115,9 @@ def quick_filter(job, cfg, profile):
         return reason
     if any(c.lower() in job["company"].lower() for c in f.get("exclude_companies") or [] if c):
         return "excluded company"
-    loc = job["location"].lower()
-    if job["site"] in BOARD_SITES:
-        if loc and not any(w in loc for w in INDIA) and "india" not in job["description"].lower()[:3000]:
-            return "outside India"
-    else:  # company boards list jobs worldwide
-        if not any(w in loc for w in INDIA if w not in ("remote", "anywhere")):
-            if not ("remote" in loc and "india" in job["description"].lower()):
-                return "outside India"
+    reason = location_problem(job, cfg)
+    if reason:
+        return reason
     yrs = min_years_required(job.get("experience") or "") or min_years_required(job["description"])
     if yrs and yrs > f["max_years_required"]:
         return f"asks {yrs}+ years"
@@ -183,6 +204,11 @@ def score_jobs(db, llm, cfg, profile, log):
             "score jobs that are purely frontend/UI (React/Angular/Vue only) below 40.\n"
             f"Scoring: stack and role match matter most; the candidate has about {yrs} years, so roles needing up "
             f"to {yrs + 2} years fit; preferred locations: {places}; other Indian cities are fine. {pay_rule}"
+            "Jobs OUTSIDE India: the candidate is an Indian citizen and needs an employer-sponsored work visa "
+            "(Gulf, Singapore and Malaysia employers commonly sponsor). If the JD says no sponsorship, must already "
+            "have work authorization, citizens/residents only or local candidates only, score below 35. Remote roles "
+            "that can be done from India are fine. Judge foreign salaries in their own currency (e.g. AED 10k+ or "
+            "SGD 4.5k+ a month is good for 2 years). "
             "Be honest; do not inflate. Return a JSON array only."
         )
         results = _ask_json(llm, SCORE_SYSTEM, prompt, "score", log)
