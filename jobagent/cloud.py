@@ -109,14 +109,35 @@ def send_list(db, root, bot, rows, title, st=None):
         bot.send_file(out, "Cover letters for these jobs (same numbers)")
 
 
-def digest(db, cfg, root, log):
+def pick_digest(db, cfg):
+    """Best new jobs passing both thresholds, with at most `max_per_site` from any one site so the list is
+    varied. Jobs whose ATS % can't be computed (e.g. LinkedIn without a description) are allowed on fit alone."""
+    c = cfg.get("cloud", {})
+    rows = db.where("status IN ('ready','matched') AND notified IS NULL AND score>=? AND (ats IS NULL OR ats>=?) "
+                    "ORDER BY priority DESC", (c.get("fit_min", 65), c.get("ats_min", 60)))
+    per_site, out = {}, []
+    for j in rows:
+        if per_site.get(j["site"], 0) >= c.get("max_per_site", 4):
+            continue
+        per_site[j["site"]] = per_site.get(j["site"], 0) + 1
+        out.append(j)
+        if len(out) >= c.get("top_n", 12):
+            break
+    return out
+
+
+def digest(db, cfg, root, log, rows=None):
     bot = bot_from_env()
     if not bot:
         log("  Telegram not configured - skipping digest")
         return
-    c = cfg.get("cloud", {})
-    rows = db.where("status IN ('ready','matched') AND notified IS NULL AND score>=? AND coalesce(ats,0)>=? "
-                    "ORDER BY priority DESC LIMIT ?", (c.get("fit_min", 65), c.get("ats_min", 60), c.get("top_n", 12)))
+    if rows is None:
+        rows = pick_digest(db, cfg)
+    rows = [db.where("id=?", (j["id"],))[0] for j in rows]  # refresh (letters may have just been written)
+    mix = {}
+    for j in rows:
+        mix[j["site"]] = mix.get(j["site"], 0) + 1
+    log("  digest mix: " + (", ".join(f"{k} {v}" for k, v in mix.items()) or "none"))
     send_list(db, root, bot, rows, f"{len(rows)} new jobs for you - {date.today():%d %b}")
     for j in rows:
         db.con.execute("UPDATE jobs SET notified=? WHERE id=?", (str(date.today()), j["id"]))

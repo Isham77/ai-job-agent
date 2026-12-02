@@ -158,3 +158,5 @@ cloud:
   ats_min: 60        # ATS keyword match % against your MAIN resume
   top_n: 12          # max jobs per morning message
   max_score: 150     # AI-scoring cap per morning run (free Gemini tier)
+  score_batch_size: 20   # jobs per AI call in the cloud (fewer calls = fewer rate limits)
+  max_per_site: 4    # variety: at most this many jobs from one site per message

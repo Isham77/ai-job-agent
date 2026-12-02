@@ -81,31 +81,50 @@ class LLM:
         if not key:
             raise LLMError("GEMINI_API_KEY not set in .env")
         import time
+        # main model first, then backups (the "lite" models have higher free daily limits)
         models = list(dict.fromkeys([os.getenv("GEMINI_MODEL") or self.cfg.get("gemini_model", "gemini-2.5-flash"),
-                                     "gemini-flash-latest", "gemini-2.5-flash"]))
+                                     "gemini-flash-latest", "gemini-2.5-flash",
+                                     "gemini-flash-lite-latest", "gemini-2.5-flash-lite"]))
+        dead = self.__dict__.setdefault("_gemini_dead", set())  # retired or out of daily quota for this run
         last = ""
-        for model in models:
-            for attempt in range(4):
-                wait = 6.5 - (time.time() - getattr(self, "_last_gemini", 0))  # free tier: ~10 requests/min
+        for model in [m for m in models if m not in dead]:
+            for attempt in range(5):
+                wait = 8 - (time.time() - getattr(self, "_last_gemini", 0))  # free tier: keep under ~8 calls/min
                 if wait > 0:
                     time.sleep(wait)
                 self._last_gemini = time.time()
-                r = requests.post(
-                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                    headers={"x-goog-api-key": key, "Content-Type": "application/json"},
-                    json={"systemInstruction": {"parts": [{"text": system}]},
-                          "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                          "generationConfig": {"temperature": 0.4}},
-                    timeout=240,
-                )
+                try:
+                    r = requests.post(
+                        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                        headers={"x-goog-api-key": key, "Content-Type": "application/json"},
+                        json={"systemInstruction": {"parts": [{"text": system}]},
+                              "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                              "generationConfig": {"temperature": 0.4}},
+                        timeout=240,
+                    )
+                except requests.RequestException as e:  # network hiccup - wait and retry
+                    last = f"{model}: {type(e).__name__}"
+                    time.sleep(15)
+                    continue
                 if r.status_code == 200:
-                    parts = r.json()["candidates"][0]["content"]["parts"]
-                    return "".join(p.get("text", "") for p in parts)
+                    try:
+                        parts = r.json()["candidates"][0]["content"]["parts"]
+                        return "".join(p.get("text", "") for p in parts)
+                    except (KeyError, IndexError, ValueError):
+                        last = f"{model}: empty reply"
+                        continue
                 last = f"{model}: HTTP {r.status_code}: {r.text[:160]}"
                 if r.status_code == 404:
-                    break  # model name retired - try the next one
-                if r.status_code in (429, 500, 503):
-                    time.sleep(20 * (attempt + 1))  # busy / rate-limited - back off
+                    dead.add(model)  # model name retired
+                    break
+                if r.status_code == 429 and ("PerDay" in r.text or "per day" in r.text.lower()):
+                    dead.add(model)  # daily free quota used up - switch to the next model
+                    break
+                if r.status_code == 429:
+                    time.sleep(60)  # per-minute limit - wait a minute
+                    continue
+                if r.status_code in (500, 502, 503, 504):
+                    time.sleep(30 * (attempt + 1))  # Google busy - back off
                     continue
                 raise LLMError(last)
         raise LLMError(last or "Gemini unavailable")

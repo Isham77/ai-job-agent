@@ -131,17 +131,37 @@ def _job_brief(j, n=1800):
             "description": re.sub(r"\s+", " ", j["description"])[:n]}
 
 
+def fair_mix(jobs):
+    """Order jobs round-robin across sites (each site's best keyword matches first), so one site with
+    keyword-dense listings (e.g. Instahyre's short skill lists) can't crowd out all the others."""
+    by_site = {}
+    for j in sorted(jobs, key=lambda j: (j.get("kw") or 0), reverse=True):
+        by_site.setdefault(j["site"], []).append(j)
+    queues = sorted(by_site.values(), key=lambda q: -(q[0].get("kw") or 0))
+    out = []
+    while any(queues):
+        for q in queues:
+            if q:
+                out.append(q.pop(0))
+    return out
+
+
 def score_jobs(db, llm, cfg, profile, log):
     jobs = db.where("status='candidate'")
     if not jobs:
         log("  nothing new to score")
         return
     # best keyword matches first; cap per run so your Claude allowance isn't drained
-    jobs.sort(key=lambda j: (j.get("kw") or 0), reverse=True)
+    jobs = fair_mix(jobs)
     cap = cfg["llm"].get("max_score_per_run", 300)
     if len(jobs) > cap:
-        log(f"  {len(jobs)} waiting; scoring the {cap} with the most skill matches now, rest next run")
+        log(f"  {len(jobs)} waiting; scoring {cap} now (a fair mix of every site, best keyword matches first), "
+            "rest next run")
         jobs = jobs[:cap]
+    mix = {}
+    for j in jobs:
+        mix[j["site"]] = mix.get(j["site"], 0) + 1
+    log("  scoring mix: " + ", ".join(f"{k} {v}" for k, v in sorted(mix.items(), key=lambda x: -x[1])))
     summary = candidate_summary(profile)
     size = cfg["llm"]["score_batch_size"]
     min_score = cfg["llm"]["min_score"]
@@ -240,9 +260,15 @@ WRITE_SYSTEM = (
 )
 
 
-def write_letters(db, llm, cfg, profile, log, redo=False):
-    status = "status IN ('matched','ready')" if redo else "status='matched'"
-    jobs = db.where(f"{status} ORDER BY coalesce(priority, score) DESC LIMIT ?", (cfg["llm"]["max_letters_per_run"],))
+def write_letters(db, llm, cfg, profile, log, redo=False, ids=None):
+    if ids is not None:  # only these jobs (e.g. the ones about to be sent to Telegram) that still lack a letter
+        if not ids:
+            log("  no jobs need a letter")
+            return
+        jobs = db.where(f"id IN ({','.join('?' * len(ids))}) AND cover_letter IS NULL", tuple(ids))
+    else:
+        status = "status IN ('matched','ready')" if redo else "status='matched'"
+        jobs = db.where(f"{status} ORDER BY coalesce(priority, score) DESC LIMIT ?", (cfg["llm"]["max_letters_per_run"],))
     if not jobs:
         log("  no matched jobs need a letter")
         return

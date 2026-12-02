@@ -181,13 +181,15 @@ def cmd_cloud_daily(cfg, profile, db, args):
     """Cloud morning run: search (3 days), score, ATS %, letters, then send the best to Telegram."""
     c = cfg.get("cloud", {})
     cfg["llm"]["max_score_per_run"] = c.get("max_score", 150)
+    cfg["llm"]["score_batch_size"] = c.get("score_batch_size", 20)  # fewer, bigger AI calls on the free tier
     cmd_find(cfg, profile, db, args)
     cmd_score(cfg, profile, db, args)
     cloud.compute_ats(db, profile, log)
-    cfg["llm"]["max_letters_per_run"] = c.get("top_n", 12)
     match.update_priorities(db, cfg)
-    match.write_letters(db, LLM(cfg["llm"], ROOT / "data"), cfg, profile, log)
-    cloud.digest(db, cfg, ROOT, log)
+    picked = cloud.pick_digest(db, cfg)  # choose today's list first, then write letters only for those
+    log(f"Writing cover letters for the {len(picked)} jobs being sent...")
+    match.write_letters(db, LLM(cfg["llm"], ROOT / "data"), cfg, profile, log, ids=[j["id"] for j in picked])
+    cloud.digest(db, cfg, ROOT, log, picked)
     cmd_report(cfg, profile, db, args)
 
 
