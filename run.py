@@ -16,9 +16,11 @@
   python run.py bot              (cloud) answer your Telegram messages
   python run.py cloud-setup      one-time: connect Telegram + Gemini, save secrets to GitHub
   python run.py cloud-update     after changing your MAIN resume/profile: update the cloud copy
+  python run.py telegram-local   one-time: laptop searches also send their best jobs to Telegram
   python run.py dashboard        rebuild output/dashboard.html and open it
   python run.py mark ID applied|skipped|later|interview|rejected|offer
 """
+import os
 import sys
 import time
 import webbrowser
@@ -177,6 +179,43 @@ def cmd_top(cfg, profile, db, args):
     log("\nCover letters: output/letters/ (same order).  Done one?  python run.py mark ID applied")
 
 
+def send_laptop_digest(cfg, profile, db):
+    """Send the laptop search's best jobs (with letters) to Telegram as an L-numbered list."""
+    log("Sending the best jobs to Telegram...")
+    cloud.compute_ats(db, profile, log)
+    match.update_priorities(db, cfg)
+    picked = cloud.pick_digest(db, cfg)
+    match.write_letters(db, LLM(cfg["llm"], ROOT / "data"), cfg, profile, log, ids=[j["id"] for j in picked])
+    cloud.digest(db, cfg, ROOT, log, picked, laptop=True)
+
+
+def cmd_telegram_local(cfg, profile, db, args):
+    """One-time: let laptop searches send results to your Telegram bot (saved only in .env on this laptop)."""
+    import getpass
+    import requests
+    from jobagent.telegram import Bot, find_chat_id
+    token = getpass.getpass("Paste your Telegram bot token (hidden): ").strip()
+    me = requests.get(f"https://api.telegram.org/bot{token}/getMe", timeout=30).json()
+    if not me.get("ok"):
+        sys.exit("That token didn't work - copy it again from @BotFather.")
+    log(f"Bot found: @{me['result']['username']}. Now send 'hi' to it in Telegram... waiting")
+    chat = None
+    for _ in range(60):
+        chat, _name = find_chat_id(token)
+        if chat:
+            break
+        time.sleep(3)
+    if not chat:
+        sys.exit("Didn't see your message - send 'hi' to the bot and run this again.")
+    env = ROOT / ".env"
+    lines = [l for l in (env.read_text(encoding="utf-8").splitlines() if env.exists() else [])
+             if not l.startswith(("TELEGRAM_BOT_TOKEN=", "TELEGRAM_CHAT_ID="))]
+    lines += [f"TELEGRAM_BOT_TOKEN={token}", f"TELEGRAM_CHAT_ID={chat}"]
+    env.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    Bot(token, chat).send("💻 Laptop connected - laptop searches will send their best jobs here too.")
+    log("Saved to .env (git-ignored, stays on this laptop). Laptop 'daily' runs now send results to Telegram.")
+
+
 def cmd_cloud_daily(cfg, profile, db, args):
     """Cloud morning run: search (3 days), score, ATS %, letters, then send the best to Telegram."""
     c = cfg.get("cloud", {})
@@ -277,6 +316,8 @@ def cmd_daily(cfg, profile, db, args):
     cmd_write(cfg, profile, db, args)
     cmd_report(cfg, profile, db, args)
     cmd_dashboard(cfg, profile, db, args)
+    if os.getenv("TELEGRAM_BOT_TOKEN") and "--no-telegram" not in args:
+        send_laptop_digest(cfg, profile, db)
     probs = match.profile_problems(profile)
     if probs:
         log("\nReminder - before applying, fix: " + "; ".join(probs))
@@ -364,7 +405,8 @@ def cmd_mark(cfg, profile, db, args):
 COMMANDS = {"check": cmd_check, "find": cmd_find, "score": cmd_score, "write": cmd_write,
             "daily": cmd_daily, "apply": cmd_apply, "dashboard": cmd_dashboard, "mark": cmd_mark,
             "report": cmd_report, "export": cmd_export, "recheck": cmd_recheck, "top": cmd_top, "cloud-daily": cmd_cloud_daily, "bot": cmd_bot,
-            "tailor": cmd_tailor, "cloud-setup": cmd_cloud_setup, "cloud-update": cmd_cloud_update}
+            "tailor": cmd_tailor, "cloud-setup": cmd_cloud_setup, "cloud-update": cmd_cloud_update,
+            "telegram-local": cmd_telegram_local}
 
 if __name__ == "__main__":
     if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
