@@ -1,6 +1,8 @@
 name = "job-agent-relay"
 main = "relay.js"
 compatibility_date = "2025-06-01"
+# No public URL needed - the relay runs on its once-a-minute timer only.
+workers_dev = false
 
 # Check Telegram once a minute (free plan allows this easily: ~1,440 runs/day of 100,000).
 [triggers]
