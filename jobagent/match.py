@@ -21,20 +21,65 @@ REMOTE_ELSEWHERE = ["united states", "usa", " us", "(us", "us)", "canada", "unit
                     "latam", "latin america", "germany", "australia", "new zealand", "mexico", "brazil"]
 
 
-def location_problem(job, cfg):
-    """None if the job is in India, a chosen abroad region, or remote you can do from India."""
+US_WORDS = ["united states", "usa", " us ", " us,", "(us", "us)", "u.s.", "new york", "san francisco", "seattle",
+            "austin", "boston", "chicago", "los angeles", "denver", "atlanta", "dallas", "san jose", "palo alto",
+            "mountain view", "sunnyvale", "remote - us", "remote, us", ", ca ", ", ny ", ", wa ", ", tx ", ", ma "]
+SPONSORS = re.compile(r"visa sponsorship (is )?(available|offered|provided)|(will|can|able to) sponsor|"
+                      r"sponsorship available|h-?1b (sponsorship|transfer)|relocation and visa", re.I)
+NO_SPONSOR = re.compile(r"(no|not|unable to|cannot|can't|does not|do not)\s+(provide\s+|offer\s+)?(visa\s+)?sponsor|"
+                        r"without (the need for )?sponsorship|must be (legally )?authori[sz]ed to work|"
+                        r"us citizens? (only|required)|green card", re.I)
+
+
+HIRES_INTL = re.compile(r"visa sponsorship|(will|can|able to) sponsor|sponsorship (is )?available|h-?1b|"
+                        r"work from anywhere|anywhere in the world|hire (globally|internationally|worldwide)|"
+                        r"open to (candidates|applicants) (from )?(anywhere|worldwide|globally|outside)|"
+                        r"global(ly)? remote|remote[- ]first.{0,40}(global|worldwide|international)|"
+                        r"international (candidates|applicants) (welcome|are welcome)|contractors? (worldwide|globally)|"
+                        r"\bindia\b|relocation (support|assistance|package)", re.I)
+
+
+def can_hire_from_india(job):
+    """The JD itself shows a real path for someone in India: sponsorship, global remote, contractors, India, relocation."""
+    desc = job.get("description") or ""
+    return bool(HIRES_INTL.search(desc)) and not NO_SPONSOR.search(desc)
+
+
+def is_us(job):
+    return any(w in f" {(job.get('location') or '').lower()} " for w in US_WORDS)
+
+
+def is_stretch(job):
+    """Outside India and the chosen abroad regions, and not worldwide/APAC remote: US jobs and remote-elsewhere.
+    These need work authorization, so they reach your phone only with a high fit (cloud.stretch_fit_min)."""
     loc = f" {(job.get('location') or '').lower()} "
-    desc = (job.get("description") or "").lower()[:3000]
+    india = [w for w in INDIA if w not in ("remote", "anywhere")]
+    if any(w in loc for w in india) or any(w in loc for w in ABROAD):
+        return False
+    if any(w in loc for w in REMOTE_OK) and not any(w in loc for w in REMOTE_ELSEWHERE):
+        return False
+    return is_us(job) or any(w in loc for w in REMOTE_ELSEWHERE)
+
+
+def location_problem(job, cfg):
+    """None if the job is in India, a chosen abroad region, remote you can do from India - or a US job with a
+    real chance (US remote, or US onsite that offers visa sponsorship). Those 'stretch' jobs need a high fit."""
+    loc = f" {(job.get('location') or '').lower()} "
+    desc = (job.get("description") or "")[:6000]
     india = [w for w in INDIA if w not in ("remote", "anywhere")]
     if any(w in loc for w in india) or any(w in loc for w in ABROAD):
         return None
     if "remote" in loc or "anywhere" in loc or "worldwide" in loc:
-        if any(w in loc for w in REMOTE_ELSEWHERE) and not any(w in loc for w in REMOTE_OK):
-            return "remote, but only for another country"
-        return None
+        if NO_SPONSOR.search(desc) and any(w in loc for w in REMOTE_ELSEWHERE + US_WORDS):
+            return "remote, but only for people already allowed to work there"
+        return None  # worldwide/APAC remote, or US/other remote kept as a stretch (high bar later)
+    if is_us(job):
+        if SPONSORS.search(desc) and not NO_SPONSOR.search(desc):
+            return None  # US onsite that says it sponsors visas
+        return "US job without visa sponsorship"
     if not loc.strip() and job["site"] in BOARD_SITES:
         return None  # searched for India / abroad already, location just not given
-    if job["site"] in BOARD_SITES and "india" in desc:
+    if job["site"] in BOARD_SITES and "india" in desc.lower():
         return None
     return "outside your regions"
 
@@ -206,7 +251,9 @@ def score_jobs(db, llm, cfg, profile, log):
             f"to {yrs + 2} years fit; preferred locations: {places}; other Indian cities are fine. {pay_rule}"
             "Jobs OUTSIDE India: the candidate is an Indian citizen and needs an employer-sponsored work visa "
             "(Gulf, Singapore and Malaysia employers commonly sponsor). If the JD says no sponsorship, must already "
-            "have work authorization, citizens/residents only or local candidates only, score below 35. Remote roles "
+            "have work authorization, citizens/residents only or local candidates only, score below 35. US jobs and "
+            "US/UK/EU-only remote roles: score 80+ only if the JD shows they hire from India (contractors, 'work from "
+            "anywhere', international hiring, or visa sponsorship); otherwise score below 40. Remote roles "
             "that can be done from India are fine. Judge foreign salaries in their own currency (e.g. AED 10k+ or "
             "SGD 4.5k+ a month is good for 2 years). "
             "Be honest; do not inflate. Return a JSON array only."

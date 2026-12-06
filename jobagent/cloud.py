@@ -150,7 +150,10 @@ def _job_text(j, prefix):
     ats_txt = f"ATS {j['ats']}%" if j.get("ats") is not None else "ATS n/a"
     return (f"<b>{prefix}{j['num']} · {esc(j['title'])}</b>\n{esc(j['company'])} · {esc((j['location'] or '')[:45])}\n"
             f"Fit {j['score']} · {ats_txt}{sal} · {esc(j['site'])}\n"
-            f"📅 Posted {posted_text(j.get('posted'))}\n{j['apply_url'] or j['url']}")
+            f"📅 Posted {posted_text(j.get('posted'))}\n"
+            + ("🌎 Needs work authorization there - apply only if they hire from India (contract / sponsor)\n"
+               if match.is_stretch(j) else "")
+            + f"{j['apply_url'] or j['url']}")
 
 
 def _job_buttons(prefix, num):
@@ -191,6 +194,9 @@ def pick_digest(db, cfg):
     for j in rows:
         if per_site.get(j["site"], 0) >= c.get("max_per_site", 4):
             continue
+        if match.is_stretch(j) and ((j["score"] or 0) < c.get("stretch_fit_min", 80)
+                                    or not match.can_hire_from_india(j)):
+            continue  # US / remote-elsewhere: only strong matches whose JD shows Indians can be hired
         per_site[j["site"]] = per_site.get(j["site"], 0) + 1
         out.append(j)
         if len(out) >= c.get("top_n", 12):

@@ -176,3 +176,4 @@ cloud:
   max_score: 150     # AI-scoring cap per morning run (free Gemini tier)
   score_batch_size: 20   # jobs per AI call in the cloud (fewer calls = fewer rate limits)
   max_per_site: 4    # variety: at most this many jobs from one site per message
+  stretch_fit_min: 80   # US jobs / US-UK-EU-only remote need work authorization: only send strong matches
