@@ -7,7 +7,11 @@
 
 export default {
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(check(env));
+    ctx.waitUntil(
+      check(env)
+        .then((r) => console.log("relay:", JSON.stringify(r)))
+        .catch((e) => console.log("relay error:", String(e)))
+    );
   },
   async fetch(request, env) {
     // Health check: open the worker's URL to see what it would do right now.
