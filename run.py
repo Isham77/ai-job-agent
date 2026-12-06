@@ -191,6 +191,8 @@ def send_laptop_digest(cfg, profile, db):
     picked = cloud.pick_digest(db, cfg)
     match.write_letters(db, LLM(cfg["llm"], ROOT / "data"), cfg, profile, log, ids=[j["id"] for j in picked])
     cloud.digest(db, cfg, ROOT, log, picked, laptop=True)
+    from jobagent import setup_cloud
+    setup_cloud.push_laptop_jobs(db, log)  # lets the cloud bot understand "applied L105"
 
 
 def cmd_ai_local(cfg, profile, db, args):

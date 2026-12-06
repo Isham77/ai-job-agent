@@ -93,6 +93,28 @@ def update_resume(root):
     print("Cloud now uses your latest MAIN resume, profile and career facts.")
 
 
+def push_laptop_jobs(db, log=print, keep=300):
+    """Send the laptop's numbered jobs (L-numbers) to the cloud as a private GitHub secret, so the Telegram bot
+    understands 'applied L105' / 'applied L101-L110'. Only number, link, title and company are sent."""
+    import json
+    try:
+        gh = _gh()
+    except SystemExit:
+        log("  (GitHub CLI not found - laptop numbers not synced to the cloud)")
+        return
+    rows = db.where("num IS NOT NULL ORDER BY num DESC LIMIT ?", (keep,))
+    data = {str(j["num"]): {"u": j["apply_url"] or j["url"], "t": (j["title"] or "")[:60],
+                            "c": (j["company"] or "")[:40]} for j in rows}
+    blob = json.dumps(data, separators=(",", ":"), ensure_ascii=False)
+    while len(blob.encode("utf-8")) > 45000 and data:  # GitHub secrets max out at 48 KB
+        data.pop(min(data, key=int))
+        blob = json.dumps(data, separators=(",", ":"), ensure_ascii=False)
+    r = subprocess.run([gh, "secret", "set", "LAPTOP_JOBS", "--repo", REPO], input=blob.encode("utf-8"),
+                       capture_output=True)
+    log(f"  laptop job numbers synced to the cloud ({len(data)} jobs)" if r.returncode == 0 else
+        f"  could not sync laptop numbers: {r.stderr.decode()[:120]}")
+
+
 def sync_private(root, cloud_profile):
     """Copy the latest personal files into private/ and push them to the private repo for the cloud chat."""
     priv = root / "private"

@@ -29,8 +29,10 @@ HELP = (
     "Or type, for one job or many at once:\n"
     "<code>applied 105</code> · <code>applied 105,108,110</code> · <code>applied [105,108]</code> · "
     "<code>applied 101-110</code> · <code>applied 101 to 110</code>\n"
+    "Laptop jobs the same way with L: <code>applied L105</code> · <code>applied L101-L110</code> · "
+    "<code>applied 105, L107</code>\n"
     "Same for <code>rejected</code>, <code>interview</code>, <code>offer</code>, <code>skip</code> (not interested) "
-    "and <code>undo</code> (back to open), e.g. <code>rejected 101-104, 109</code>.\n"
+    "and <code>undo</code> (back to open), e.g. <code>rejected 101-104, L109</code>.\n"
     "Any job by link: <code>applied https://...</code>\n\n"
     "<b>📄 Tailored resume</b>\n"
     "Paste a job description (or a job link). In ~10-15 min: tailored resume PDF + editable Word, "
@@ -70,7 +72,7 @@ COMMANDS = [
     {"command": "guide", "description": "Daily routine"},
     {"command": "help", "description": "Everything the bot can do"},
 ]
-HELP_VERSION = 4
+HELP_VERSION = 5
 
 STATUS_WORDS = {"applied": "✅ Applied", "skipped": "⏭ Not interested", "interview": "🎯 Interview",
                 "rejected": "❌ Rejected", "offer": "🎉 Offer"}
@@ -233,6 +235,36 @@ BULK = re.compile(r"^(applied|apply|interview|rejected|reject|offer|skipped|skip
                   r"\s*[:\-]?\s*(.+)$", re.I)
 
 
+def parse_targets(text, limit=300):
+    """Split '101, L105, [L101-L103], 110 to 112' into (cloud numbers, laptop numbers). None if not a number list."""
+    t = text.lower()
+    for ch in "#[]()":
+        t = t.replace(ch, " ")
+    t = re.sub(r"\s*(?:-|–|\bto\b)\s*", "-", t)
+    cloud, lap = set(), set()
+    for part in re.split(r"[,\s;]+", t):
+        if not part:
+            continue
+        m = re.fullmatch(r"(l?)(\d+)-(l?)(\d+)", part)
+        if m:
+            a, b = sorted((int(m.group(2)), int(m.group(4))))
+            (lap if (m.group(1) or m.group(3)) else cloud).update(range(a, min(b, a + limit) + 1))
+            continue
+        m = re.fullmatch(r"(l?)(\d+)", part)
+        if not m:
+            return None
+        (lap if m.group(1) else cloud).add(int(m.group(2)))
+    return (sorted(cloud), sorted(lap)) if (cloud or lap) else None
+
+
+def _laptop_jobs():
+    """L-number -> {u: link, t: title, c: company}, synced from the laptop after each laptop run."""
+    try:
+        return json.loads(os.getenv("LAPTOP_JOBS") or "{}")
+    except ValueError:
+        return {}
+
+
 def parse_numbers(text, limit=300):
     """'101', '101,102 104', '[101,102,104]', '101-110', '#101 - #110', '101 to 110' -> sorted numbers."""
     t = text.lower().replace("#", " ").replace("[", " ").replace("]", " ").replace("(", " ").replace(")", " ")
@@ -259,7 +291,7 @@ def _set_status(db, job_id, status):
     db.update(job_id, **fields)
 
 
-def _ranges(nums):
+def _ranges(nums, p="#"):
     """[101,102,103,105] -> '#101-#103, #105'"""
     out, nums = [], sorted(nums)
     i = 0
@@ -267,7 +299,7 @@ def _ranges(nums):
         j = i
         while j + 1 < len(nums) and nums[j + 1] == nums[j] + 1:
             j += 1
-        out.append(f"#{nums[i]}" if i == j else f"#{nums[i]}-#{nums[j]}")
+        out.append(f"{p}{nums[i]}" if i == j else f"{p}{nums[i]}-{p}{nums[j]}")
         i = j + 1
     return ", ".join(out)
 
@@ -357,9 +389,8 @@ def poll(db, cfg, profile, root, log):
         log("  handling a message")  # never log the content
         try:
             mb = BULK.match(text)
-            nums = parse_numbers(mb.group(2)) if mb else None
+            targets = parse_targets(mb.group(2)) if mb else None
             mu = re.match(r"^(applied|interview|rejected|offer|skip|skipped)\s+(https?://\S+)", text, re.I)
-            ml = re.match(r"^(applied|interview|rejected|offer|skip|skipped)\s+l\d", low)
             if low in ("/start", "/help", "help", "hi", "hello"):
                 if not st.get("help_sent_this_run"):
                     bot.send(HELP)
@@ -383,25 +414,36 @@ def poll(db, cfg, profile, root, log):
             elif mu:
                 status = {"skip": "skipped"}.get(mu.group(1).lower(), mu.group(1).lower())
                 bot.send(mark_by_link(db, mu.group(2), status))
-            elif ml:
-                bot.send("For laptop jobs (L-numbers), tap <b>✅ Applied</b> under that job's message, "
-                         "or send <code>applied</code> + its link.")
-            elif nums:
+            elif targets:
                 status = STATUS_ALIASES[mb.group(1).lower()]
-                done, missing = [], []
-                for n in nums:
+                word = "back to open" if status == "ready" else status
+                cloud_nums, lap_nums = targets
+                done, missing, ldone, lmissing = [], [], [], []
+                for n in cloud_nums:
                     rows = db.where("num=?", (n,))
                     if rows:
                         _set_status(db, rows[0]["id"], status)
                         done.append(n)
                     else:
                         missing.append(n)
-                word = "back to open" if status == "ready" else status
-                reply = f"Marked {len(done)} job(s) as {word}: {_ranges(done)}." if done else ""
+                laptop = _laptop_jobs()
+                for n in lap_nums:
+                    e = laptop.get(str(n))
+                    if e:
+                        mark_by_link(db, e["u"], status, e.get("t", ""), e.get("c", ""))
+                        ldone.append(n)
+                    else:
+                        lmissing.append(n)
+                parts = []
+                if done or ldone:
+                    marked = ", ".join(x for x in (_ranges(done), _ranges(ldone, "L")) if x)
+                    parts.append(f"Marked {len(done) + len(ldone)} job(s) as {word}: {marked}.")
                 if missing:
-                    reply += (" " if reply else "") + (f"Not found: {_ranges(missing)} (use the # numbers shown on "
-                                                       "the jobs; for L-numbers tap the buttons).")
-                bot.send(reply)
+                    parts.append(f"Not found: {_ranges(missing)}.")
+                if lmissing:
+                    parts.append(f"Not found: {_ranges(lmissing, 'L')}"
+                                 + (" (the laptop list syncs after each laptop run)." if not laptop else "."))
+                bot.send(" ".join(parts) or "Nothing to mark.")
             elif low == "/top":
                 rows = db.where("status IN ('ready','matched') AND score>=? ORDER BY priority DESC LIMIT 10",
                                 (cfg.get("cloud", {}).get("fit_min", 65),))
