@@ -44,6 +44,7 @@ HELP = (
     "/applied - jobs you've applied to\n"
     "/stats - applied · interviews · offers\n"
     "/guide - the daily routine\n"
+    "/extras - job-hunt ideas saved for later\n"
     "/help - this message\n\n"
     "ℹ️ Replies take about 1-2 minutes (longer during the 7 AM search). Anything else you type just gets "
     "a one-line hint."
@@ -64,6 +65,23 @@ GUIDE = (
     "(claude.ai/code, private repo) to prepare you."
 )
 
+EXTRAS = (
+    "<b>📌 Saved for later - job-hunt extras</b>\n"
+    "Ask Claude (laptop chat or cloud chat) 'do the extras' or name one. Suggested start: 1, 2, 4, 5.\n\n"
+    "1. 🤝 Referral button under each job (people to ask + ready message)\n"
+    "2. ✉️ Recruiter / HR message for each job you apply to\n"
+    "3. 📧 Cold email drafts for startups\n"
+    "4. ⏰ Follow-up reminders 5-7 days after applying\n"
+    "5. ✅ Morning checklist + weekly progress report\n"
+    "6. 🧾 Naukri and LinkedIn profile text (headline, summary, 50 key skills)\n"
+    "7. 📝 Weekly LinkedIn post drafts about your projects\n"
+    "8. 🧩 Daily DSA problem with hints\n"
+    "9. 🎯 Interview prep and mock interviews per company\n"
+    "10. 🎓 Study plans: HackerRank certificates, AWS Cloud Practitioner\n"
+    "11. 🏗 Build the Transaction Ledger project together\n"
+    "12. 📊 Results analysis after 20-30 applications"
+)
+
 COMMANDS = [
     {"command": "top", "description": "Best open jobs you haven't applied to"},
     {"command": "resume", "description": "Get your MAIN resume PDF"},
@@ -71,6 +89,7 @@ COMMANDS = [
     {"command": "applied", "description": "Jobs you've applied to"},
     {"command": "stats", "description": "Applied / interviews / offers"},
     {"command": "guide", "description": "Daily routine"},
+    {"command": "extras", "description": "Ideas saved for later (referrals, follow-ups...)"},
     {"command": "help", "description": "Everything the bot can do"},
 ]
 HELP_VERSION = 5
@@ -440,6 +459,8 @@ def poll(db, cfg, profile, root, log):
                     st["help_sent_this_run"] = True
             elif low in ("/guide", "guide"):
                 bot.send(GUIDE)
+            elif low in ("/extras", "extras"):
+                bot.send(EXTRAS)
             elif low in ("/resume", "resume"):
                 bot.send("Making your MAIN resume PDF... (about a minute)")
                 html = (root / "resume" / "resume_MAIN.html").read_text(encoding="utf-8")
