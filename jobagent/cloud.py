@@ -112,11 +112,23 @@ def assign_numbers(db, rows):
     return out
 
 
+def posted_text(posted):
+    """'2026-11-06' -> '06/11/2026 (3 days ago)'; sites that don't publish a date -> 'date not shown'."""
+    try:
+        d = date.fromisoformat((posted or "")[:10])
+    except ValueError:
+        return "date not shown by this site"
+    age = (date.today() - d).days
+    ago = "today" if age <= 0 else "yesterday" if age == 1 else f"{age} days ago"
+    return f"{d:%d/%m/%Y} ({ago})"
+
+
 def _job_text(j, prefix):
     sal = f" · {esc(j['salary'])}" if j.get("salary") else ""
     ats_txt = f"ATS {j['ats']}%" if j.get("ats") is not None else "ATS n/a"
     return (f"<b>{prefix}{j['num']} · {esc(j['title'])}</b>\n{esc(j['company'])} · {esc((j['location'] or '')[:45])}\n"
-            f"Fit {j['score']} · {ats_txt}{sal} · {esc(j['site'])}\n{j['apply_url'] or j['url']}")
+            f"Fit {j['score']} · {ats_txt}{sal} · {esc(j['site'])}\n"
+            f"📅 Posted {posted_text(j.get('posted'))}\n{j['apply_url'] or j['url']}")
 
 
 def _job_buttons(prefix, num):
@@ -140,7 +152,8 @@ def send_list(db, root, bot, rows, title, prefix="#"):
         out = root / "output" / f"cover_letters_{prefix.strip('#') or 'C'}{first}-{last}.txt"
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text("\n\n".join(
-            f"{prefix}{j['num']} · {j['title']} @ {j['company']}\n{j['apply_url'] or j['url']}\n\n"
+            f"{prefix}{j['num']} · {j['title']} @ {j['company']}\nPosted {posted_text(j.get('posted'))}\n"
+            f"{j['apply_url'] or j['url']}\n\n"
             f"{j['cover_letter']}\n\nShort pitch: {j.get('pitch') or ''}\n" + "-" * 50
             for j in letters), encoding="utf-8")
         bot.send_file(out, f"Cover letters for {prefix}{first} – {prefix}{last} (same numbers)")
