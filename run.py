@@ -18,6 +18,7 @@
   python run.py cloud-update     after changing your MAIN resume/profile: update the cloud copy
   python run.py telegram-local   one-time: laptop searches also send their best jobs to Telegram
   python run.py ai-local         one-time: save a long-lived Claude token + Gemini backup key on this laptop
+  python run.py relay-setup      one-time: free Cloudflare relay so the Telegram bot replies within ~1 minute
   python run.py dashboard        rebuild output/dashboard.html and open it
   python run.py mark ID applied|skipped|later|interview|rejected|offer
 """
@@ -195,6 +196,12 @@ def send_laptop_digest(cfg, profile, db):
     setup_cloud.push_laptop_jobs(db, log)  # lets the cloud bot understand "applied L105"
 
 
+def cmd_relay_setup(cfg, profile, db, args):
+    """One-time: deploy the free Cloudflare relay so the Telegram bot answers within ~1 minute."""
+    from jobagent import relay_setup
+    relay_setup.run(ROOT, log)
+
+
 def cmd_ai_local(cfg, profile, db, args):
     """One-time: save a long-lived Claude token and/or a Gemini backup key in .env (this laptop only)."""
     import getpass
@@ -253,6 +260,7 @@ def cmd_telegram_local(cfg, profile, db, args):
 def cmd_cloud_daily(cfg, profile, db, args):
     """Cloud morning run: search (3 days), score, ATS %, letters, then send the best to Telegram."""
     c = cfg.get("cloud", {})
+    cloud.relay_health(log)
     cfg["llm"]["max_score_per_run"] = c.get("max_score", 150)
     cfg["llm"]["score_batch_size"] = c.get("score_batch_size", 20)  # fewer, bigger AI calls on the free tier
     cmd_find(cfg, profile, db, args)
@@ -440,7 +448,7 @@ COMMANDS = {"check": cmd_check, "find": cmd_find, "score": cmd_score, "write": c
             "daily": cmd_daily, "apply": cmd_apply, "dashboard": cmd_dashboard, "mark": cmd_mark,
             "report": cmd_report, "export": cmd_export, "recheck": cmd_recheck, "top": cmd_top, "cloud-daily": cmd_cloud_daily, "bot": cmd_bot,
             "tailor": cmd_tailor, "cloud-setup": cmd_cloud_setup, "cloud-update": cmd_cloud_update,
-            "telegram-local": cmd_telegram_local, "ai-local": cmd_ai_local}
+            "telegram-local": cmd_telegram_local, "ai-local": cmd_ai_local, "relay-setup": cmd_relay_setup}
 
 if __name__ == "__main__":
     if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:

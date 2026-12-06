@@ -24,3 +24,7 @@ resume/*.docx
 # private repo for the cloud chat (its own git repo, pushed to Isham77/ai-job-agent-private)
 private/
 data/bot_state.json
+
+# cloudflare relay build files
+cloudflare/.wrangler/
+cloudflare/node_modules/

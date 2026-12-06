@@ -88,6 +88,27 @@ def _state(root):
     return p, (json.loads(p.read_text()) if p.exists() else {"offset": 0})
 
 
+def relay_health(log, max_wait_min=30):
+    """If a message has waited more than 30 min, the Cloudflare relay isn't waking the bot: warn on Telegram."""
+    import time
+    bot = bot_from_env()
+    if not bot:
+        return
+    try:
+        pending = bot._call("getUpdates", offset=0, timeout=0, limit=1)  # peek, doesn't mark as read
+    except Exception:
+        return
+    if pending:
+        msg = pending[0].get("message") or (pending[0].get("callback_query") or {}).get("message") or {}
+        age = (time.time() - msg.get("date", time.time())) / 60
+        if pending[0].get("message") and age > max_wait_min:
+            bot.send("⚠️ <b>Heads-up:</b> a message of yours has waited "
+                     f"{int(age)} min, so the instant relay may be broken. Replies will come with the next bot run. "
+                     "On the laptop run <code>python run.py relay-setup</code> to fix it (or check that the GitHub "
+                     "token hasn't expired).")
+            log(f"  relay looks broken: oldest message waited {int(age)} min")
+
+
 def compute_ats(db, profile, log):
     rtext = match.resume_text(profile["resume_pdf"])
     rows = db.where("score IS NOT NULL AND ats IS NULL")
