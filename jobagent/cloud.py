@@ -24,7 +24,7 @@ HELP = (
     "(#101, #102 ... / L101, L102 ...). Fit = recruiter-style AI score, ATS = keyword match with your resume. "
     "A file with a cover letter for each job follows.\n\n"
     "<b>✅ Track</b>\n"
-    "Tap <b>✅ Applied</b> or <b>⏭ Not interested</b> under a job. Within ~10 min the message changes to "
+    "Tap <b>✅ Applied</b> or <b>⏭ Not interested</b> under a job. Within ~1-2 min the message changes to "
     "\"✅ Applied · date\" so you can see at a glance what you've done. (↩ Undo if you tapped by mistake.)\n"
     "Or type, for one job or many at once:\n"
     "<code>applied 105</code> · <code>applied 105,108,110</code> · <code>applied [105,108]</code> · "
@@ -35,7 +35,7 @@ HELP = (
     "and <code>undo</code> (back to open), e.g. <code>rejected 101-104, L109</code>.\n"
     "Any job by link: <code>applied https://...</code>\n\n"
     "<b>📄 Tailored resume</b>\n"
-    "Paste a job description (or a job link). In ~10-15 min: tailored resume PDF + editable Word, "
+    "Paste a job description (or a job link). In ~3-5 min: tailored resume PDF + editable Word, "
     "ATS before→after, what changed, gaps (with how to answer), cover letter, recruiter message.\n\n"
     "<b>⚡ Commands</b> (also in the / menu)\n"
     "/top - best open jobs you haven't applied to\n"
@@ -45,7 +45,8 @@ HELP = (
     "/stats - applied · interviews · offers\n"
     "/guide - the daily routine\n"
     "/help - this message\n\n"
-    "ℹ️ I check messages and button taps about every 10 minutes, so replies aren't instant."
+    "ℹ️ Replies take about 1-2 minutes (longer during the 7 AM search). Anything else you type just gets "
+    "a one-line hint."
 )
 
 GUIDE = (
@@ -498,8 +499,9 @@ def poll(db, cfg, profile, root, log):
                     bot.send("I couldn't read that link (some sites block it). Please paste the job description text.")
                 else:
                     tailor_and_send(jd, cfg, profile, root, bot, log)
-            else:
-                bot.send(HELP)
+            else:  # not a command, link or job description: a short hint, not the whole help
+                bot.send("I didn't catch that. Paste a job description or a job link for a tailored resume, "
+                         "use the buttons under a job, or send /help to see everything I can do.")
         except Exception as e:
             log(f"  error: {type(e).__name__}")
             bot.send(f"Sorry, something went wrong ({esc(type(e).__name__)}). Try again in a few minutes.")
