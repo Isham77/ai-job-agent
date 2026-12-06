@@ -26,14 +26,19 @@ HELP = (
     "<b>✅ Track</b>\n"
     "Tap <b>✅ Applied</b> or <b>⏭ Not interested</b> under a job. Within ~10 min the message changes to "
     "\"✅ Applied · date\" so you can see at a glance what you've done. (↩ Undo if you tapped by mistake.)\n"
-    "Or type: <code>applied 105</code> · <code>applied 105,108</code> · <code>interview 105</code> · "
-    "<code>rejected 105</code> · <code>applied</code> + any job link\n\n"
+    "Or type, for one job or many at once:\n"
+    "<code>applied 105</code> · <code>applied 105,108,110</code> · <code>applied [105,108]</code> · "
+    "<code>applied 101-110</code> · <code>applied 101 to 110</code>\n"
+    "Same for <code>rejected</code>, <code>interview</code>, <code>offer</code>, <code>skip</code> (not interested) "
+    "and <code>undo</code> (back to open), e.g. <code>rejected 101-104, 109</code>.\n"
+    "Any job by link: <code>applied https://...</code>\n\n"
     "<b>📄 Tailored resume</b>\n"
     "Paste a job description (or a job link). In ~10-15 min: tailored resume PDF + editable Word, "
     "ATS before→after, what changed, gaps (with how to answer), cover letter, recruiter message.\n\n"
     "<b>⚡ Commands</b> (also in the / menu)\n"
     "/top - best open jobs you haven't applied to\n"
     "/resume - your MAIN resume PDF (to upload from your phone)\n"
+    "/todo - jobs I sent that you haven't marked yet\n"
     "/applied - jobs you've applied to\n"
     "/stats - applied · interviews · offers\n"
     "/guide - the daily routine\n"
@@ -59,12 +64,13 @@ GUIDE = (
 COMMANDS = [
     {"command": "top", "description": "Best open jobs you haven't applied to"},
     {"command": "resume", "description": "Get your MAIN resume PDF"},
+    {"command": "todo", "description": "Jobs sent but not marked yet"},
     {"command": "applied", "description": "Jobs you've applied to"},
     {"command": "stats", "description": "Applied / interviews / offers"},
     {"command": "guide", "description": "Daily routine"},
     {"command": "help", "description": "Everything the bot can do"},
 ]
-HELP_VERSION = 3
+HELP_VERSION = 4
 
 STATUS_WORDS = {"applied": "✅ Applied", "skipped": "⏭ Not interested", "interview": "🎯 Interview",
                 "rejected": "❌ Rejected", "offer": "🎉 Offer"}
@@ -220,11 +226,50 @@ def tailor_and_send(jd_text, cfg, profile, root, bot, log):
              f"{esc(meta.get('recruiter_message'))}")
 
 
+STATUS_ALIASES = {"applied": "applied", "apply": "applied", "interview": "interview", "rejected": "rejected",
+                  "reject": "rejected", "offer": "offer", "skip": "skipped", "skipped": "skipped",
+                  "not interested": "skipped", "notinterested": "skipped", "ni": "skipped", "undo": "ready"}
+BULK = re.compile(r"^(applied|apply|interview|rejected|reject|offer|skipped|skip|not interested|notinterested|ni|undo)"
+                  r"\s*[:\-]?\s*(.+)$", re.I)
+
+
+def parse_numbers(text, limit=300):
+    """'101', '101,102 104', '[101,102,104]', '101-110', '#101 - #110', '101 to 110' -> sorted numbers."""
+    t = text.lower().replace("#", " ").replace("[", " ").replace("]", " ").replace("(", " ").replace(")", " ")
+    t = re.sub(r"\s*(?:-|–|to)\s*", "-", t)
+    nums = set()
+    for part in re.split(r"[,\s;]+", t):
+        if not part:
+            continue
+        m = re.fullmatch(r"(\d+)-(\d+)", part)
+        if m:
+            a, b = sorted((int(m.group(1)), int(m.group(2))))
+            nums.update(range(a, min(b, a + limit) + 1))
+        elif part.isdigit():
+            nums.add(int(part))
+        else:
+            return None  # not a number list (e.g. a link) - let other handlers try
+    return sorted(nums)
+
+
 def _set_status(db, job_id, status):
     fields = {"status": status}
     if status == "applied":
         fields["applied_at"] = str(date.today())
     db.update(job_id, **fields)
+
+
+def _ranges(nums):
+    """[101,102,103,105] -> '#101-#103, #105'"""
+    out, nums = [], sorted(nums)
+    i = 0
+    while i < len(nums):
+        j = i
+        while j + 1 < len(nums) and nums[j + 1] == nums[j] + 1:
+            j += 1
+        out.append(f"#{nums[i]}" if i == j else f"#{nums[i]}-#{nums[j]}")
+        i = j + 1
+    return ", ".join(out)
 
 
 def mark_by_link(db, url, status, title="", company=""):
@@ -311,7 +356,8 @@ def poll(db, cfg, profile, root, log):
         low = text.lower()
         log("  handling a message")  # never log the content
         try:
-            m = re.match(r"^(applied|interview|rejected|offer|skip|skipped)\s+#?([\d,\s#]+)$", low)
+            mb = BULK.match(text)
+            nums = parse_numbers(mb.group(2)) if mb else None
             mu = re.match(r"^(applied|interview|rejected|offer|skip|skipped)\s+(https?://\S+)", text, re.I)
             ml = re.match(r"^(applied|interview|rejected|offer|skip|skipped)\s+l\d", low)
             if low in ("/start", "/help", "help", "hi", "hello"):
@@ -340,26 +386,31 @@ def poll(db, cfg, profile, root, log):
             elif ml:
                 bot.send("For laptop jobs (L-numbers), tap <b>✅ Applied</b> under that job's message, "
                          "or send <code>applied</code> + its link.")
-            elif m:
-                status = {"skip": "skipped"}.get(m.group(1), m.group(1))
-                nums = [int(n) for n in re.findall(r"\d+", m.group(2))]
+            elif nums:
+                status = STATUS_ALIASES[mb.group(1).lower()]
                 done, missing = [], []
                 for n in nums:
                     rows = db.where("num=?", (n,))
                     if rows:
                         _set_status(db, rows[0]["id"], status)
-                        done.append(f"#{n}")
+                        done.append(n)
                     else:
-                        missing.append(f"#{n}")
-                reply = f"Marked {', '.join(done)} as {status}." if done else ""
+                        missing.append(n)
+                word = "back to open" if status == "ready" else status
+                reply = f"Marked {len(done)} job(s) as {word}: {_ranges(done)}." if done else ""
                 if missing:
-                    reply += (" " if reply else "") + (f"I don't have {', '.join(missing)}. Use the number shown "
-                                                       "on the job (e.g. #105), or tap ✅ Applied under it.")
+                    reply += (" " if reply else "") + (f"Not found: {_ranges(missing)} (use the # numbers shown on "
+                                                       "the jobs; for L-numbers tap the buttons).")
                 bot.send(reply)
             elif low == "/top":
                 rows = db.where("status IN ('ready','matched') AND score>=? ORDER BY priority DESC LIMIT 10",
                                 (cfg.get("cloud", {}).get("fit_min", 65),))
                 send_list(db, root, bot, rows, "Your best open jobs right now", prefix="#")
+            elif low in ("/todo", "todo", "/pending", "pending"):
+                rows = db.where("status IN ('ready','matched') AND num IS NOT NULL ORDER BY num LIMIT 60")
+                bot.send("<b>Sent to you but not marked yet</b>\n" + ("\n".join(
+                    f"#{j['num']} · {esc(j['title'][:50])} @ {esc(j['company'][:30])}" for j in rows)
+                    or "Nothing pending - every job I sent is marked. 👍"))
             elif low == "/stats":
                 q = lambda s: db.con.execute("SELECT count(*) FROM jobs WHERE status=?", (s,)).fetchone()[0]
                 bot.send(f"Applied {q('applied')} · Interviews {q('interview')} · Offers {q('offer')} · "
