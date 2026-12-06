@@ -260,6 +260,13 @@ def cmd_telegram_local(cfg, profile, db, args):
 def cmd_cloud_daily(cfg, profile, db, args):
     """Cloud morning run: search (3 days), score, ATS %, letters, then send the best to Telegram."""
     c = cfg.get("cloud", {})
+    if os.getenv("GITHUB_EVENT_NAME") == "schedule":  # GitHub's own (often late) schedule is only a backup
+        from datetime import timedelta
+        ist_today = (datetime.utcnow() + timedelta(hours=5, minutes=30)).date()
+        last = db.runs("find", 1)
+        if last and (datetime.fromisoformat(last[0][0]) + timedelta(hours=5, minutes=30)).date() == ist_today:
+            log("Today's search already ran (started on time by the relay) - this late backup run skips.")
+            return
     cloud.relay_health(log)
     cfg["llm"]["max_score_per_run"] = c.get("max_score", 150)
     cfg["llm"]["score_batch_size"] = c.get("score_batch_size", 20)  # fewer, bigger AI calls on the free tier

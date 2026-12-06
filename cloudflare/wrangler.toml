@@ -6,7 +6,7 @@ workers_dev = false
 
 # Check Telegram once a minute (free plan allows this easily: ~1,440 runs/day of 100,000).
 [triggers]
-crons = ["* * * * *"]
+crons = ["* * * * *", "30 1 * * *"]   # every minute: wake the bot; 01:30 UTC = 07:00 IST: daily search
 
 [vars]
 REPO = "Isham77/ai-job-agent"

@@ -7,8 +7,10 @@
 
 export default {
   async scheduled(event, env, ctx) {
+    // 01:30 UTC = 07:00 IST: start the daily job search on time (GitHub's own schedule is often hours late).
+    const job = event.cron === "30 1 * * *" ? startDaily(env) : check(env);
     ctx.waitUntil(
-      check(env)
+      job
         .then((r) => console.log("relay:", JSON.stringify(r)))
         .catch((e) => console.log("relay error:", String(e)))
     );
@@ -19,6 +21,21 @@ export default {
     return new Response(JSON.stringify(r, null, 1), { headers: { "content-type": "application/json" } });
   },
 };
+
+async function startDaily(env) {
+  const d = await fetch(`https://api.github.com/repos/${env.REPO}/actions/workflows/daily.yml/dispatches`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+      "User-Agent": "job-agent-relay",
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ ref: "main" }),
+  });
+  return { daily_search_started: d.status === 204, status: d.status };
+}
 
 async function check(env) {
   // Peek at pending Telegram updates without marking them as read (no offset).
