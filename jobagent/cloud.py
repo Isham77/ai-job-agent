@@ -420,6 +420,8 @@ def poll(db, cfg, profile, root, log):
         if str(msg.get("chat", {}).get("id")) != bot.chat_id:
             continue  # only ever talk to you
         text = (msg.get("text") or "").strip()
+        if not text:
+            continue  # pins, stickers, photos and other service notices: stay quiet
         low = text.lower()
         log("  handling a message")  # never log the content
         try:
