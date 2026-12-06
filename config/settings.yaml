@@ -57,6 +57,12 @@ wellfound:
     - l/software-engineer/bangalore
     - l/backend-engineer/bangalore
     - l/full-stack-engineer/bangalore
+    - r/software-engineer          # remote (US-only remote is dropped by the location rules)
+    - r/backend-engineer
+    - r/full-stack-engineer
+    - l/software-engineer/singapore
+    - l/backend-engineer/singapore
+    - l/software-engineer/dubai
 instahyre:
   location: Bangalore
   years: 2                       # Instahyre only returns jobs suitable for this experience
