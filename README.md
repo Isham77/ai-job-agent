@@ -68,7 +68,9 @@ GitHub Actions runs the agent with no laptop needed, and a Telegram bot brings t
 * **Send the bot any job description or job link** (`.github/workflows/bot.yml` checks every ~10 min). It replies
   with a **tailored resume (PDF + editable Word)**, ATS before→after, the changes made, the gaps it did *not* add
   (with how to answer if asked), a cover letter and a recruiter message.
-* Reply `applied 3`, `interview 3`, `/top` or `/stats` to track progress.
+* Every job gets a **permanent number** (cloud `#101, #102…`, laptop `L101…`) and arrives as its own message
+  with **✅ Applied / ⏭ Not interested** buttons; a tapped job shows "✅ Applied · date" (with Undo).
+  Typed commands also work: `applied 105`, `interview 105`, `/top`, `/applied`, `/stats`.
 
 Privacy: your profile, resume source and career facts live in **GitHub secrets**. The job database is stored
 between runs as an **encrypted** Actions cache. Nothing personal is committed or printed to the public logs.

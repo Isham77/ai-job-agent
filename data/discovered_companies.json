@@ -69,7 +69,33 @@
   "ncr.wd1/ext_apac",
   "crowe.wd12/External_Careers",
   "adobe.wd5/external_experienced",
-  "ascendperformancematerials.wd1/Ascend"
+  "ascendperformancematerials.wd1/Ascend",
+  "dentsuaegis.wd3/DAN_GLOBAL",
+  "agilonhealth.wd1/External",
+  "cardinalhealth.wd1/EXT",
+  "solera.wd5/Global_Career_Site",
+  "cnx.wd1/external_global",
+  "tsys.wd1/TSYS",
+  "cba.wd3/CommBank_Careers",
+  "zuehlke.wd3/Zuhlke-Careers",
+  "mazak.wd102/Engineer_the_Future_with_Us",
+  "kardex.wd103/Kardex",
+  "levistraussandco.wd5/External",
+  "movadogroup.wd1/Careers",
+  "dover.wd103/Dover",
+  "rockwellautomation.wd1/External_Rockwell_Automation",
+  "ssctech.wd1/SSCTechnologies",
+  "tvh.wd3/JobsatTVH",
+  "vhr-epri.wd1/epricareers",
+  "infobip.wd3/InfobipCareers",
+  "shell.wd3/ShellCareers",
+  "pwc.wd3/Global_Experienced_Careers",
+  "gilead.wd1/gileadcareers",
+  "broadridge.wd5/Careers",
+  "bayer.wd103/Bayer_External_Career_Site",
+  "toppanmerrill.wd5/Toppan_Merrill",
+  "cmcmarkets.wd3/CMC_Markets_Careers",
+  "illumina.wd1/illumina-careers"
  ],
  "lever": [
   "cred",
@@ -81,19 +107,27 @@
   "gohighlevel",
   "cin7",
   "omnidian",
-  "hevodata"
+  "hevodata",
+  "weekdayworks"
  ],
  "greenhouse": [
   "hackerrank",
   "inmobi",
   "twilio",
   "redwoodsoftware",
-  "gitlab"
+  "gitlab",
+  "capco"
  ],
  "ashby": [
   "navi",
   "atlan",
-  "spotdraft"
+  "spotdraft",
+  "kong",
+  "mistral.ai",
+  "supabase",
+  "adjoe",
+  "Clera",
+  "hud"
  ],
  "smartrecruiters": [
   "MattelInc",
@@ -105,6 +139,15 @@
   "Endava",
   "HMGroup",
   "RenesasElectronics",
-  "CRUX1"
+  "CRUX1",
+  "WesternDigital",
+  "TheNielsenCompany",
+  "Eurofins",
+  "AECOM2",
+  "Experian",
+  "PHONEPELIMITED",
+  "CheckPointSoftwareTechnologies2",
+  "HAMMOQ",
+  "EgisGroup"
  ]
 }

@@ -1,5 +1,8 @@
 """Cloud mode (GitHub Actions): daily digest to Telegram, and a Telegram bot that tailors your resume
-to any job you send it. Personal data comes from GitHub secrets; nothing personal is printed to logs."""
+to any job you send it. Personal data comes from GitHub secrets; nothing personal is printed to logs.
+
+Every job sent gets a PERMANENT number (cloud: #101, #102 ...; laptop: L101, L102 ...) and arrives as its
+own message with buttons, so you can always see which jobs you applied to."""
 import json
 import os
 import re
@@ -10,54 +13,61 @@ from pathlib import Path
 
 from . import ats, match, tailor
 from .llm import LLM
-from .telegram import Bot, esc
+from .telegram import Bot, buttons, esc
+
+FIRST_NUMBER = 101  # numbering starts here so it never clashes with the old 1-12 daily lists
 
 HELP = (
     "<b>🤖 Job agent - everything I can do</b>\n\n"
-    "<b>📩 Every morning 7:00</b>\n"
-    "I send the best NEW jobs (Fit = recruiter-style AI score, ATS = keyword match with your resume) + a file "
-    "with a cover letter for each. Tap a link to apply in the Naukri / LinkedIn / Instahyre app.\n\n"
+    "<b>📩 Every morning 7:00 (☁️ #numbers) and ~7:30 PM (💻 L-numbers)</b>\n"
+    "I send the best NEW jobs, one message each, with a permanent number that never repeats "
+    "(#101, #102 ... / L101, L102 ...). Fit = recruiter-style AI score, ATS = keyword match with your resume. "
+    "A file with a cover letter for each job follows.\n\n"
+    "<b>✅ Track</b>\n"
+    "Tap <b>✅ Applied</b> or <b>⏭ Not interested</b> under a job. Within ~10 min the message changes to "
+    "\"✅ Applied · date\" so you can see at a glance what you've done. (↩ Undo if you tapped by mistake.)\n"
+    "Or type: <code>applied 105</code> · <code>applied 105,108</code> · <code>interview 105</code> · "
+    "<code>rejected 105</code> · <code>applied</code> + any job link\n\n"
     "<b>📄 Tailored resume</b>\n"
-    "Paste a job description (or a job link) here. In ~10-15 min you get: tailored resume PDF + editable Word, "
+    "Paste a job description (or a job link). In ~10-15 min: tailored resume PDF + editable Word, "
     "ATS before→after, what changed, gaps (with how to answer), cover letter, recruiter message.\n\n"
-    "<b>✅ Track (numbers = from the last list I sent)</b>\n"
-    "<code>applied 3</code> · <code>applied 1,4,5</code> · <code>interview 3</code> · <code>rejected 3</code> · "
-    "<code>skip 3</code>\n"
-    "From a laptop list (L-numbers) or any other job: <code>applied</code> + the job link\n\n"
     "<b>⚡ Commands</b> (also in the / menu)\n"
-    "/top - best open jobs right now\n"
+    "/top - best open jobs you haven't applied to\n"
     "/resume - your MAIN resume PDF (to upload from your phone)\n"
     "/applied - jobs you've applied to\n"
     "/stats - applied · interviews · offers\n"
     "/guide - the daily routine\n"
     "/help - this message\n\n"
-    "ℹ️ I check messages about every 10 minutes, so replies aren't instant."
+    "ℹ️ I check messages and button taps about every 10 minutes, so replies aren't instant."
 )
 
 GUIDE = (
     "<b>🗓 Daily routine (about 1 hour)</b>\n"
-    "1. 7:00 - open my job list. Refresh your Naukri profile (re-save the headline).\n"
-    "2. Apply to 8-12 jobs, top first: MAIN resume (/resume) + the letter from the file.\n"
+    "1. 7:00 - open the new jobs. Refresh your Naukri profile (re-save the headline).\n"
+    "2. Apply to 8-12 jobs, highest first: MAIN resume (/resume) + the letter from the file.\n"
     "3. For your top 2-3 jobs: paste the JD here → upload the tailored resume instead.\n"
-    "4. After each: <code>applied N</code>.\n"
+    "4. After each: tap ✅ Applied under that job.\n"
     "5. Send 2-3 referral requests on LinkedIn + message 1-2 recruiters.\n\n"
     "<b>📅 Weekly</b>\n"
     "• Sunday: deep search (GitHub → Actions → Daily job search → Run workflow → tick Deep).\n"
     "• 3 evenings: build skills (Docker, microservices, AWS, Redis, CI/CD). 30 min of DSA daily.\n"
     "• Targets: 50-60 applications, 10+ tailored, 10-15 referral requests a week.\n\n"
-    "<b>🎯 Got an interview?</b> Send <code>interview N</code>, then ask the cloud chat "
+    "<b>🎯 Got an interview?</b> Tap/type <code>interview 105</code>, then ask the cloud chat "
     "(claude.ai/code, private repo) to prepare you."
 )
 
 COMMANDS = [
-    {"command": "top", "description": "Best open jobs right now"},
+    {"command": "top", "description": "Best open jobs you haven't applied to"},
     {"command": "resume", "description": "Get your MAIN resume PDF"},
     {"command": "applied", "description": "Jobs you've applied to"},
     {"command": "stats", "description": "Applied / interviews / offers"},
     {"command": "guide", "description": "Daily routine"},
     {"command": "help", "description": "Everything the bot can do"},
 ]
-HELP_VERSION = 2
+HELP_VERSION = 3
+
+STATUS_WORDS = {"applied": "✅ Applied", "skipped": "⏭ Not interested", "interview": "🎯 Interview",
+                "rejected": "❌ Rejected", "offer": "🎉 Offer"}
 
 
 def bot_from_env():
@@ -67,7 +77,7 @@ def bot_from_env():
 
 def _state(root):
     p = root / "data" / "bot_state.json"
-    return p, (json.loads(p.read_text()) if p.exists() else {"offset": 0, "last_list": []})
+    return p, (json.loads(p.read_text()) if p.exists() else {"offset": 0})
 
 
 def compute_ats(db, profile, log):
@@ -80,34 +90,52 @@ def compute_ats(db, profile, log):
     log(f"  ATS keyword match computed for {len(rows)} jobs")
 
 
-def _job_lines(i, j, prefix=""):
+def assign_numbers(db, rows):
+    """Give each job a permanent number the first time it's sent (never reused, never reset)."""
+    nxt = max(FIRST_NUMBER - 1, db.con.execute("SELECT coalesce(max(num), 0) FROM jobs").fetchone()[0]) + 1
+    out = []
+    for j in rows:
+        if not j.get("num"):
+            db.con.execute("UPDATE jobs SET num=? WHERE id=?", (nxt, j["id"]))
+            j = dict(j, num=nxt)
+            nxt += 1
+        out.append(j)
+    db.commit()
+    return out
+
+
+def _job_text(j, prefix):
     sal = f" · {esc(j['salary'])}" if j.get("salary") else ""
     ats_txt = f"ATS {j['ats']}%" if j.get("ats") is not None else "ATS n/a"
-    return (f"<b>{prefix}{i}. {esc(j['title'])}</b>\n{esc(j['company'])} · {esc((j['location'] or '')[:40])}\n"
-            f"Fit {j['score']} · {ats_txt}{sal} · {esc(j['site'])}\n{j['apply_url'] or j['url']}\n")
+    return (f"<b>{prefix}{j['num']} · {esc(j['title'])}</b>\n{esc(j['company'])} · {esc((j['location'] or '')[:45])}\n"
+            f"Fit {j['score']} · {ats_txt}{sal} · {esc(j['site'])}\n{j['apply_url'] or j['url']}")
 
 
-def send_list(db, root, bot, rows, title, st=None, prefix="", footer=None):
-    """Send a numbered job list; remembers it so 'applied 3' refers to this list.
-    Pass the bot's in-memory state (st) when called from poll(), so it isn't overwritten afterwards."""
-    path, saved = _state(root)
-    st = st if st is not None else saved
-    st["last_list"] = [j["id"] for j in rows]
-    path.write_text(json.dumps(st))
+def _job_buttons(prefix, num):
+    tag = f"{prefix}{num}"
+    return buttons([[("✅ Applied", f"applied|{tag}"), ("⏭ Not interested", f"skipped|{tag}")]])
+
+
+def send_list(db, root, bot, rows, title, prefix="#"):
+    """Header, then ONE message per job (permanent number + buttons), then the cover-letters file."""
     if not rows:
-        bot.send(f"<b>{title}</b>\nNo new jobs above your thresholds today.")
+        bot.send(f"<b>{title}</b>\nNo new jobs above your thresholds right now.")
         return
-    bot.send(f"<b>{title}</b>\n\n" + "\n".join(_job_lines(i, j, prefix) for i, j in enumerate(rows, 1))
-             + "\n" + (footer or "Reply <code>applied 2</code> after applying. Send me any JD for a tailored resume."))
+    rows = assign_numbers(db, rows)
+    first, last = rows[0]["num"], rows[-1]["num"]
+    bot.send(f"<b>{title}</b>\nJobs <b>{prefix}{first} – {prefix}{last}</b> below. Tap ✅ Applied under each one "
+             "after you apply. Paste any JD here for a tailored resume.")
+    for j in rows:
+        bot.send(_job_text(j, prefix), markup=_job_buttons(prefix, j["num"]))
     letters = [j for j in rows if j.get("cover_letter")]
     if letters:
-        out = root / "output" / f"cover_letters_{date.today()}.txt"
+        out = root / "output" / f"cover_letters_{prefix.strip('#') or 'C'}{first}-{last}.txt"
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text("\n\n".join(
-            f"{prefix}{i}. {j['title']} @ {j['company']}\n{j['apply_url'] or j['url']}\n\n{j['cover_letter']}\n\n"
-            f"Short pitch: {j.get('pitch') or ''}\n" + "-" * 50
-            for i, j in enumerate(rows, 1) if j.get("cover_letter")), encoding="utf-8")
-        bot.send_file(out, "Cover letters for these jobs (same numbers)")
+            f"{prefix}{j['num']} · {j['title']} @ {j['company']}\n{j['apply_url'] or j['url']}\n\n"
+            f"{j['cover_letter']}\n\nShort pitch: {j.get('pitch') or ''}\n" + "-" * 50
+            for j in letters), encoding="utf-8")
+        bot.send_file(out, f"Cover letters for {prefix}{first} – {prefix}{last} (same numbers)")
 
 
 def pick_digest(db, cfg):
@@ -139,12 +167,10 @@ def digest(db, cfg, root, log, rows=None, laptop=False):
     for j in rows:
         mix[j["site"]] = mix.get(j["site"], 0) + 1
     log("  digest mix: " + (", ".join(f"{k} {v}" for k, v in mix.items()) or "none"))
-    if laptop:  # laptop list: numbered L1, L2... and tracked by link (the cloud bot can't see the laptop's list)
-        send_list(db, root, bot, rows, f"💻 Laptop search - {len(rows)} jobs - {date.today():%d %b}", prefix="L",
-                  footer="To track these, reply <code>applied</code> + the job link "
-                         "(e.g. <code>applied https://...</code>). Send me any JD for a tailored resume.")
+    if laptop:
+        send_list(db, root, bot, rows, f"💻 Laptop search - {len(rows)} jobs - {date.today():%d %b}", prefix="L")
     else:
-        send_list(db, root, bot, rows, f"{len(rows)} new jobs for you - {date.today():%d %b}")
+        send_list(db, root, bot, rows, f"☁️ {len(rows)} new jobs - {date.today():%d %b}", prefix="#")
     for j in rows:
         db.con.execute("UPDATE jobs SET notified=? WHERE id=?", (str(date.today()), j["id"]))
     db.commit()
@@ -194,7 +220,14 @@ def tailor_and_send(jd_text, cfg, profile, root, bot, log):
              f"{esc(meta.get('recruiter_message'))}")
 
 
-def mark_by_link(db, url, status):
+def _set_status(db, job_id, status):
+    fields = {"status": status}
+    if status == "applied":
+        fields["applied_at"] = str(date.today())
+    db.update(job_id, **fields)
+
+
+def mark_by_link(db, url, status, title="", company=""):
     """Track a job by its link - works even if it came from a laptop list the cloud never saw."""
     from .sources import make_id
     m = re.search(r"(\d{6,})", url)
@@ -203,19 +236,47 @@ def mark_by_link(db, url, status):
         rows = db.where("url LIKE ? OR apply_url LIKE ?", (f"%{k}%", f"%{k}%"))
         if rows:
             j = rows[0]
-            fields = {"status": status}
-            if status == "applied":
-                fields["applied_at"] = str(date.today())
-            db.update(j["id"], **fields)
+            _set_status(db, j["id"], status)
             return f"Marked <b>{esc(j['title'])}</b> @ {esc(j['company'])} as {status}."
     host = re.sub(r"^https?://(www\.)?", "", url).split("/")[0]
     jid = make_id(url, "", "")
-    db.insert({"id": jid, "site": "manual", "title": f"Job from {host}", "company": host, "location": "",
-               "url": url, "apply_url": url, "description": "", "status": status})
+    db.insert({"id": jid, "site": "manual", "title": title or f"Job from {host}", "company": company or host,
+               "location": "", "url": url, "apply_url": url, "description": "", "status": status})
     db.commit()
     if status == "applied":
         db.update(jid, applied_at=str(date.today()))
-    return f"Saved that job link as {status} (it wasn't in my list, so I recorded it by link)."
+    return f"Saved <b>{esc(title or host)}</b> as {status}."
+
+
+def handle_button(db, bot, cq, log):
+    """A tap on ✅ Applied / ⏭ Not interested / ↩ Undo under a job message."""
+    data = cq.get("data") or ""
+    msg = cq.get("message") or {}
+    if str((msg.get("chat") or {}).get("id")) != bot.chat_id:
+        return
+    status, _, tag = data.partition("|")
+    text = msg.get("text") or ""
+    lines = text.split("\n")
+    base = "\n".join(l for l in lines if not l.startswith(tuple(w.split(" ")[0] for w in STATUS_WORDS.values())))
+    url = next((w for w in re.findall(r"https?://\S+", text)), "")
+    head = lines[0] if lines else ""
+    title = head.split(" · ", 1)[1] if " · " in head else head
+    company = lines[1].split(" · ")[0] if len(lines) > 1 else ""
+    if not url:
+        bot.answer(cq.get("id"), "Couldn't read this job's link")
+        return
+    if status == "undo":
+        mark_by_link(db, url, "ready", title, company)
+        bot.edit(msg["message_id"], base.strip(), _job_buttons(*re.match(r"^(L|#)?(\d+)$", tag).groups())
+                 if re.match(r"^(L|#)?\d+$", tag) else None)
+        bot.answer(cq.get("id"), "Undone")
+        return
+    mark_by_link(db, url, status, title, company)
+    label = STATUS_WORDS.get(status, status)
+    bot.edit(msg["message_id"], f"{base.strip()}\n\n{label} · {date.today():%d %b}",
+             buttons([[("↩ Undo", f"undo|{tag}")]]))
+    bot.answer(cq.get("id"), f"{label}")
+    log(f"  button: {status}")
 
 
 def poll(db, cfg, profile, root, log):
@@ -237,6 +298,12 @@ def poll(db, cfg, profile, root, log):
     for u in updates:
         st["offset"] = u["update_id"] + 1
         path.write_text(json.dumps(st))
+        if u.get("callback_query"):
+            try:
+                handle_button(db, bot, u["callback_query"], log)
+            except Exception as e:
+                log(f"  button error: {type(e).__name__}")
+            continue
         msg = u.get("message") or {}
         if str(msg.get("chat", {}).get("id")) != bot.chat_id:
             continue  # only ever talk to you
@@ -244,11 +311,11 @@ def poll(db, cfg, profile, root, log):
         low = text.lower()
         log("  handling a message")  # never log the content
         try:
-            m = re.match(r"^(applied|interview|rejected|skip|skipped)\s+([\d,\s]+)$", low)
-            mu = re.match(r"^(applied|interview|rejected|skip|skipped)\s+(https?://\S+)", text, re.I)
-            ml = re.match(r"^(applied|interview|rejected|skip|skipped)\s+l\d", low)
+            m = re.match(r"^(applied|interview|rejected|offer|skip|skipped)\s+#?([\d,\s#]+)$", low)
+            mu = re.match(r"^(applied|interview|rejected|offer|skip|skipped)\s+(https?://\S+)", text, re.I)
+            ml = re.match(r"^(applied|interview|rejected|offer|skip|skipped)\s+l\d", low)
             if low in ("/start", "/help", "help", "hi", "hello"):
-                if not (st.get("help_sent_this_run")):
+                if not st.get("help_sent_this_run"):
                     bot.send(HELP)
                     st["help_sent_this_run"] = True
             elif low in ("/guide", "guide"):
@@ -262,38 +329,41 @@ def poll(db, cfg, profile, root, log):
                 tailor.render_pdf(html, out)
                 bot.send_file(out, "Your MAIN resume. Save it to Files to upload from job apps.")
             elif low in ("/applied", "applied"):
-                rows = db.where("status IN ('applied','interview','offer') ORDER BY applied_at DESC LIMIT 30")
+                rows = db.where("status IN ('applied','interview','offer') ORDER BY applied_at DESC LIMIT 40")
                 bot.send("<b>Your applications</b>\n" + ("\n".join(
-                    f"• {esc(j['title'])} @ {esc(j['company'])} - {j['status']} ({(j['applied_at'] or '')[:10]})"
-                    for j in rows) or "None marked yet. Reply <code>applied N</code> after applying."))
+                    f"• {('#' + str(j['num']) + ' ') if j.get('num') else ''}{esc(j['title'])} @ {esc(j['company'])}"
+                    f" - {j['status']} ({(j['applied_at'] or '')[:10]})"
+                    for j in rows) or "None marked yet. Tap ✅ Applied under a job after applying."))
             elif mu:
                 status = {"skip": "skipped"}.get(mu.group(1).lower(), mu.group(1).lower())
                 bot.send(mark_by_link(db, mu.group(2), status))
             elif ml:
-                bot.send("L-numbers are from a laptop list. Reply with the job link instead, e.g. "
-                         "<code>applied https://...</code>, and I'll track it.")
+                bot.send("For laptop jobs (L-numbers), tap <b>✅ Applied</b> under that job's message, "
+                         "or send <code>applied</code> + its link.")
             elif m:
                 status = {"skip": "skipped"}.get(m.group(1), m.group(1))
                 nums = [int(n) for n in re.findall(r"\d+", m.group(2))]
-                ids = st.get("last_list", [])
-                done = []
+                done, missing = [], []
                 for n in nums:
-                    if 1 <= n <= len(ids):
-                        fields = {"status": status}
-                        if status == "applied":
-                            fields["applied_at"] = str(date.today())
-                        db.update(ids[n - 1], **fields)
-                        done.append(str(n))
-                bot.send(f"Marked {', '.join(done) or 'nothing'} as {status}." if done else
-                         "Those numbers aren't in the last list. Send /top to see it again.")
+                    rows = db.where("num=?", (n,))
+                    if rows:
+                        _set_status(db, rows[0]["id"], status)
+                        done.append(f"#{n}")
+                    else:
+                        missing.append(f"#{n}")
+                reply = f"Marked {', '.join(done)} as {status}." if done else ""
+                if missing:
+                    reply += (" " if reply else "") + (f"I don't have {', '.join(missing)}. Use the number shown "
+                                                       "on the job (e.g. #105), or tap ✅ Applied under it.")
+                bot.send(reply)
             elif low == "/top":
                 rows = db.where("status IN ('ready','matched') AND score>=? ORDER BY priority DESC LIMIT 10",
                                 (cfg.get("cloud", {}).get("fit_min", 65),))
-                send_list(db, root, bot, rows, "Your best open jobs right now", st)
+                send_list(db, root, bot, rows, "Your best open jobs right now", prefix="#")
             elif low == "/stats":
                 q = lambda s: db.con.execute("SELECT count(*) FROM jobs WHERE status=?", (s,)).fetchone()[0]
                 bot.send(f"Applied {q('applied')} · Interviews {q('interview')} · Offers {q('offer')} · "
-                         f"Ready {q('ready') + q('matched')}")
+                         f"Not interested {q('skipped')} · Still open {q('ready') + q('matched')}")
             elif len(text) > 150 or re.match(r"https?://", text):
                 bot.send("Got it - tailoring your resume to this job. About 2-4 minutes...")
                 jd = tailor.fetch_jd(text, db)
