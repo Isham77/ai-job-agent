@@ -22,7 +22,7 @@ HELP = (
     "<b>📩 Every morning 7:00 (☁️ #numbers) and ~7:30 PM (💻 L-numbers)</b>\n"
     "I send the best NEW jobs, one message each, with a permanent number that never repeats "
     "(#101, #102 ... / L101, L102 ...). Fit = recruiter-style AI score, ATS = keyword match with your resume. "
-    "A file with a cover letter for each job follows.\n\n"
+    "No cover letters are sent: ask for one in the apply chat only when a form wants it.\n\n"
     "<b>✅ Track</b>\n"
     "Tap <b>✅ Applied</b> or <b>⏭ Not interested</b> under a job. Within ~1-2 min the message changes to "
     "\"✅ Applied · date\" so you can see at a glance what you've done. (↩ Undo if you tapped by mistake.)\n"
@@ -53,7 +53,7 @@ HELP = (
 GUIDE = (
     "<b>🗓 Daily routine (about 1 hour)</b>\n"
     "1. 7:00 - open the new jobs. Refresh your Naukri profile (re-save the headline).\n"
-    "2. Apply to 8-12 jobs, highest first: MAIN resume (/resume) + the letter from the file.\n"
+    "2. Apply to 8-12 jobs, highest first: MAIN resume (/resume). Cover letter only if the form asks.\n"
     "3. For your top 2-3 jobs: paste the JD here → upload the tailored resume instead.\n"
     "4. After each: tap ✅ Applied under that job.\n"
     "5. Send 2-3 referral requests on LinkedIn + message 1-2 recruiters.\n\n"
@@ -181,7 +181,7 @@ def _job_buttons(prefix, num):
 
 
 def send_list(db, root, bot, rows, title, prefix="#"):
-    """Header, then ONE message per job (permanent number + buttons), then the cover-letters file."""
+    """Header, then ONE message per job (permanent number + buttons). No cover-letters file."""
     if not rows:
         bot.send(f"<b>{title}</b>\nNo new jobs above your thresholds right now.")
         return
@@ -191,16 +191,6 @@ def send_list(db, root, bot, rows, title, prefix="#"):
              "after you apply. Paste any JD here for a tailored resume.")
     for j in rows:
         bot.send(_job_text(j, prefix), markup=_job_buttons(prefix, j["num"]))
-    letters = [j for j in rows if j.get("cover_letter")]
-    if letters:
-        out = root / "output" / f"cover_letters_{prefix.strip('#') or 'C'}{first}-{last}.txt"
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text("\n\n".join(
-            f"{prefix}{j['num']} · {j['title']} @ {j['company']}\nPosted {posted_text(j.get('posted'))}\n"
-            f"{j['apply_url'] or j['url']}\n\n"
-            f"{j['cover_letter']}\n\nShort pitch: {j.get('pitch') or ''}\n" + "-" * 50
-            for j in letters), encoding="utf-8")
-        bot.send_file(out, f"Cover letters for {prefix}{first} – {prefix}{last} (same numbers)")
 
 
 def pick_digest(db, cfg):

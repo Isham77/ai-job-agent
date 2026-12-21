@@ -1,7 +1,7 @@
 """Job Agent - finds, scores, writes and helps apply.
 
   python run.py check            is my profile/resume ready to send?
-  python run.py daily            find + score + letters + dashboard   (run once a day)
+  python run.py daily            find + score + dashboard   (run once a day; no letters)
   python run.py daily --deep     same, but looks back 14 days with more results per search
   python run.py find [--deep] [--sites naukri,indeed,linkedin,careers,startups,bigco]
   python run.py score            AI-score jobs that passed the filter
@@ -185,12 +185,11 @@ def cmd_top(cfg, profile, db, args):
 
 
 def send_laptop_digest(cfg, profile, db):
-    """Send the laptop search's best jobs (with letters) to Telegram as an L-numbered list."""
+    """Send the laptop search's best jobs to Telegram as an L-numbered list (no letters: written on request)."""
     log("Sending the best jobs to Telegram...")
     cloud.compute_ats(db, profile, log)
     match.update_priorities(db, cfg)
     picked = cloud.pick_digest(db, cfg)
-    match.write_letters(db, LLM(cfg["llm"], ROOT / "data"), cfg, profile, log, ids=[j["id"] for j in picked])
     cloud.digest(db, cfg, ROOT, log, picked, laptop=True)
     from jobagent import setup_cloud
     setup_cloud.push_laptop_jobs(db, log)  # lets the cloud bot understand "applied L105"
@@ -258,7 +257,8 @@ def cmd_telegram_local(cfg, profile, db, args):
 
 
 def cmd_cloud_daily(cfg, profile, db, args):
-    """Cloud morning run: search (3 days), score, ATS %, letters, then send the best to Telegram."""
+    """Cloud morning run: search (3 days), score, ATS %, then send the best to Telegram.
+    No cover letters here: most jobs don't ask for one, so they are written on request in the apply agent."""
     c = cfg.get("cloud", {})
     if os.getenv("GITHUB_EVENT_NAME") == "schedule":  # GitHub's own (often late) schedule is only a backup
         from datetime import timedelta
@@ -274,9 +274,7 @@ def cmd_cloud_daily(cfg, profile, db, args):
     cmd_score(cfg, profile, db, args)
     cloud.compute_ats(db, profile, log)
     match.update_priorities(db, cfg)
-    picked = cloud.pick_digest(db, cfg)  # choose today's list first, then write letters only for those
-    log(f"Writing cover letters for the {len(picked)} jobs being sent...")
-    match.write_letters(db, LLM(cfg["llm"], ROOT / "data"), cfg, profile, log, ids=[j["id"] for j in picked])
+    picked = cloud.pick_digest(db, cfg)
     cloud.digest(db, cfg, ROOT, log, picked)
     cmd_report(cfg, profile, db, args)
 
@@ -362,7 +360,7 @@ def cmd_dashboard(cfg, profile, db, args, open_it=True):
 def cmd_daily(cfg, profile, db, args):
     cmd_find(cfg, profile, db, args)
     cmd_score(cfg, profile, db, args)
-    cmd_write(cfg, profile, db, args)
+    # no cover letters in the daily run (written on request in the apply agent; `run.py write` still works)
     cmd_report(cfg, profile, db, args)
     cmd_dashboard(cfg, profile, db, args)
     if os.getenv("TELEGRAM_BOT_TOKEN") and "--no-telegram" not in args:
