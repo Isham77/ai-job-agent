@@ -54,10 +54,12 @@ jobs:
           JOB_AGENT_PROFILE: ${{ secrets.JOB_AGENT_PROFILE }}
           RESUME_HTML: ${{ secrets.RESUME_HTML }}
           CAREER_FACTS: ${{ secrets.CAREER_FACTS }}
+          BASE_LETTERS: ${{ secrets.BASE_LETTERS }}
         run: |
           printf '%s' "$JOB_AGENT_PROFILE" > config/profile.yaml
           printf '%s' "$RESUME_HTML" > resume/resume_MAIN.html
           printf '%s' "$CAREER_FACTS" > config/career_facts.md
+          printf '%s' "$BASE_LETTERS" > config/base_letters.md
           mkdir -p data
           if [ -f state.enc ]; then openssl enc -d -aes-256-cbc -pbkdf2 -in state.enc -pass env:DATA_KEY | tar xzf -; fi
 

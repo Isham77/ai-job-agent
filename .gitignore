@@ -19,6 +19,7 @@ resume/*.pdf
 resume/resume_*.html
 scripts/
 config/career_facts.md
+config/base_letters.md
 resume/*.docx
 
 # private repo for the cloud chat (its own git repo, pushed to Isham77/ai-job-agent-private)

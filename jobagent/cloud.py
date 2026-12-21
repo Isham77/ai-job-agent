@@ -22,7 +22,7 @@ HELP = (
     "<b>📩 Every morning 7:00 (☁️ #numbers) and ~7:30 PM (💻 L-numbers)</b>\n"
     "I send the best NEW jobs, one message each, with a permanent number that never repeats "
     "(#101, #102 ... / L101, L102 ...). Fit = recruiter-style AI score, ATS = keyword match with your resume. "
-    "No cover letters are sent: ask for one in the apply chat only when a form wants it.\n\n"
+    "Then ONE strong general cover letter (Java or Python, matching the day's jobs) + an HR message to edit.\n\n"
     "<b>✅ Track</b>\n"
     "Tap <b>✅ Applied</b> or <b>⏭ Not interested</b> under a job. Within ~1-2 min the message changes to "
     "\"✅ Applied · date\" so you can see at a glance what you've done. (↩ Undo if you tapped by mistake.)\n"
@@ -53,7 +53,7 @@ HELP = (
 GUIDE = (
     "<b>🗓 Daily routine (about 1 hour)</b>\n"
     "1. 7:00 - open the new jobs. Refresh your Naukri profile (re-save the headline).\n"
-    "2. Apply to 8-12 jobs, highest first: MAIN resume (/resume). Cover letter only if the form asks.\n"
+    "2. Apply to 8-12 jobs, highest first: MAIN resume (/resume) + today's general letter if the form asks.\n"
     "3. For your top 2-3 jobs: paste the JD here → upload the tailored resume instead.\n"
     "4. After each: tap ✅ Applied under that job.\n"
     "5. Send 2-3 referral requests on LinkedIn + message 1-2 recruiters.\n\n"
@@ -180,8 +180,25 @@ def _job_buttons(prefix, num):
     return buttons([[("✅ Applied", f"applied|{tag}"), ("⏭ Not interested", f"skipped|{tag}")]])
 
 
-def send_list(db, root, bot, rows, title, prefix="#"):
-    """Header, then ONE message per job (permanent number + buttons). No cover-letters file."""
+def base_letter(root, rows=None):
+    """ONE strong general cover letter for the day (no AI, no tokens): the combined Java + Python letter from the
+    private config/base_letters.md, plus the HR message. Ismail edits the [brackets] per job."""
+    p = Path(root) / "config" / "base_letters.md"
+    if not p.exists():
+        return None
+    parts = {m.group(1).lower(): m.group(2).strip().strip("-").strip()
+             for m in re.finditer(r"^## \d+\. (\w+)[^\n]*\n(.*?)(?=^## |\Z)", p.read_text(encoding="utf-8"), re.M | re.S)}
+    if not parts.get("general"):
+        return None
+    text = ("<b>✉️ Today's cover letter (one for all jobs)</b>\nFill the [brackets] for the job, then paste.\n\n"
+            + esc(parts["general"]))
+    if parts.get("hr"):
+        text += f"\n\n<b>HR / recruiter message</b>\n{esc(parts['hr'])}"
+    return text[:4000]
+
+
+def send_list(db, root, bot, rows, title, prefix="#", letter=False):
+    """Header, then ONE message per job (permanent number + buttons), then (daily lists) one general letter."""
     if not rows:
         bot.send(f"<b>{title}</b>\nNo new jobs above your thresholds right now.")
         return
@@ -191,6 +208,8 @@ def send_list(db, root, bot, rows, title, prefix="#"):
              "after you apply. Paste any JD here for a tailored resume.")
     for j in rows:
         bot.send(_job_text(j, prefix), markup=_job_buttons(prefix, j["num"]))
+    if letter and (text := base_letter(root, rows)):
+        bot.send(text)
 
 
 def pick_digest(db, cfg):
@@ -226,9 +245,9 @@ def digest(db, cfg, root, log, rows=None, laptop=False):
         mix[j["site"]] = mix.get(j["site"], 0) + 1
     log("  digest mix: " + (", ".join(f"{k} {v}" for k, v in mix.items()) or "none"))
     if laptop:
-        send_list(db, root, bot, rows, f"💻 Laptop search - {len(rows)} jobs - {date.today():%d %b}", prefix="L")
+        send_list(db, root, bot, rows, f"💻 Laptop search - {len(rows)} jobs - {date.today():%d %b}", prefix="L", letter=True)
     else:
-        send_list(db, root, bot, rows, f"☁️ {len(rows)} new jobs - {date.today():%d %b}", prefix="#")
+        send_list(db, root, bot, rows, f"☁️ {len(rows)} new jobs - {date.today():%d %b}", prefix="#", letter=True)
     for j in rows:
         db.con.execute("UPDATE jobs SET notified=? WHERE id=?", (str(date.today()), j["id"]))
     db.commit()

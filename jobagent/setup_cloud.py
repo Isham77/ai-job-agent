@@ -70,6 +70,9 @@ def run(root):
     _set_secret(gh, "JOB_AGENT_PROFILE", yaml.safe_dump(profile, allow_unicode=True, sort_keys=False))
     _set_secret(gh, "RESUME_HTML", (root / "resume" / "resume_MAIN.html").read_text(encoding="utf-8"))
     _set_secret(gh, "CAREER_FACTS", facts.read_text(encoding="utf-8") if facts.exists() else "")
+    letters = root / "config" / "base_letters.md"  # the one general letter sent with each daily list
+    if letters.exists():
+        _set_secret(gh, "BASE_LETTERS", letters.read_text(encoding="utf-8"))
     _set_secret(gh, "DATA_KEY", secrets.token_urlsafe(32))
 
     Bot(token, chat_id).send("✅ <b>Job agent connected.</b>\nYou'll get the best new jobs every morning at 7:00. "
@@ -89,6 +92,9 @@ def update_resume(root):
     _set_secret(gh, "RESUME_HTML", (root / "resume" / "resume_MAIN.html").read_text(encoding="utf-8"))
     facts = root / "config" / "career_facts.md"
     _set_secret(gh, "CAREER_FACTS", facts.read_text(encoding="utf-8") if facts.exists() else "")
+    letters = root / "config" / "base_letters.md"  # the one general letter sent with each daily list
+    if letters.exists():
+        _set_secret(gh, "BASE_LETTERS", letters.read_text(encoding="utf-8"))
     sync_private(root, profile)
     print("Cloud now uses your latest MAIN resume, profile and career facts.")
 
